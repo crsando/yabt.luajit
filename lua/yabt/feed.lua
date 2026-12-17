@@ -7,6 +7,7 @@
 --   - 日内对目标合约集合做 k 路归并，按 (ts_us, contract_name, seq) 确定性顺序
 --     分组输出时间片；复用预分配的 entries/slot_pool 避免热路径 table 分配。
 --
+local bit         = require "bit"
 local time        = require "sibyl.time"
 local instruments = require "sibyl.instruments"
 local tickfile    = require "yabt.tickfile"
@@ -110,27 +111,39 @@ function M.plan_days(all_days, from_day, to_day, warmup_days)
     return selected, warmup_actual, start_idx
 end
 
--- O(1) 提取 .ybt 日文件中每个合约的收盘 OI / 成交量摘要，按品种分组并按合约名排序
+-- O(1) 提取 .ybt 日文件中每个合约的连续竞价收盘 OI / 成交量摘要（排除盘后持仓调整等 flags & 7 ~= 0 快照），
+-- 按品种分组并按合约名排序；全天无连续竞价快照的合约不进入候选池。
 function M.extract_day_candidates(ybt_file)
     local by_product = {}
     local prod_list  = {}
+    local ticks = ybt_file.ticks
     for i = 0, ybt_file.nsymbols - 1 do
         local s = ybt_file.symbols[i]
         if s.count > 0 then
             local spec = instruments.try(s.name)
             if spec and spec.contract then
-                local last_tick = ybt_file.ticks[s.first + s.count - 1]
-                local list = by_product[spec.product]
-                if not list then
-                    list = {}
-                    by_product[spec.product] = list
-                    prod_list[#prod_list + 1] = spec.product
+                local last_tick = nil
+                local first_idx = s.first
+                for k = first_idx + s.count - 1, first_idx, -1 do
+                    local t = ticks[k]
+                    if bit.band(t.flags, 7) == 0 then
+                        last_tick = t
+                        break
+                    end
                 end
-                list[#list + 1] = {
-                    contract    = spec.contract,
-                    prev_oi     = tonumber(last_tick.oi) or 0,
-                    prev_volume = tonumber(last_tick.volume) or 0,
-                }
+                if last_tick ~= nil then
+                    local list = by_product[spec.product]
+                    if not list then
+                        list = {}
+                        by_product[spec.product] = list
+                        prod_list[#prod_list + 1] = spec.product
+                    end
+                    list[#list + 1] = {
+                        contract    = spec.contract,
+                        prev_oi     = tonumber(last_tick.oi) or 0,
+                        prev_volume = tonumber(last_tick.volume) or 0,
+                    }
+                end
             end
         end
     end

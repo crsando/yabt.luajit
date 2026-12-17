@@ -43,7 +43,7 @@ yabt.luajit（纯回测宿主，零领域逻辑重复）
 - **不再维护外部 `dominant.csv`，换月决策回归 Executor 层**：
   - **`sibyl.instruments`** 为每个品种维护只读的默认 `roll` 特征元数据（如中金所股指与国债默认 `by = "oi"`、`monotonic = true`、`major = { 3, 6, 9, 12 }`，以及按自然日计算的 `days_before_expiry` 兜底阈值）；无 `major` 的品种按全部合约的 OI 正常切换；
   - **`Executor:select_contract(ctx, logical_inst, day, candidates)`** 负责根据上日收盘 `candidates`（回测由 `yabt` 从 `D-1.ybt` O(1) 提取，实盘由盘前行情查询提供）选出当日具体合约；`templates/simple_executor.lua` 提供默认 OI + `major` 实现，实盘自定义 Executor 可自由覆盖；
-  - **`yabt` 宿主层** 每天加载 `今日活跃合约 ∪ 持仓/在途旧合约`；换月日触发 `bot:on_roll` 后，默认按 `roll_rehydrate = true` 显式调用 `bot:reset_series` 并用新合约自身近 `W` 天历史重暖机（彻底消除 200+ 点贴水假跳空，精确对齐实盘每日冷启动；也可配 `roll_rehydrate = false` 做裸拼接对照）。
+  - **`yabt` 宿主层** 每天加载 `今日活跃合约 ∪ 持仓/在途旧合约`；缺少 `T-1` 候选且未传 `initial_contracts` 时默认跳过首日仅采集收盘连续竞价候选（杜绝首日未来函数）；换月日默认按 `roll_rehydrate = true` 先绑定新合约并用其自身近 `W` 天历史重暖机，再触发 `bot:on_roll`（彻底消除 200+ 点贴水假跳空，策略在 `on_roll` 内即可读到新合约指标；也可配 `roll_rehydrate = false` 做裸拼接对照）。
 
 ---
 
@@ -52,7 +52,8 @@ yabt.luajit（纯回测宿主，零领域逻辑重复）
 每个时间片 `T` 严格遵守确定性顺序（无 `pairs` 遍历）：
 
 1. **触发 `< T` 的堆事件**（按 `(ts_us, kind_priority, seq)` 升序）：
-   - `ORDER_EVENT`（延迟回报：`on_order` 先于 `on_fill`）
+   - `ORDER_CANCEL`（撤单到达独立事件：无后续行情也能按时撤单，早于快照到达优先于该快照成交）
+   - `ORDER_EVENT`（延迟回报：`on_order` 先于 `on_fill`，同步事件时间）
    - `BAR_FLUSH`（K 线兜底收线：`bot:flush_bars(ev_ts)`）
    - `TIMER`（策略 / Bot 定时器：`bot:on_timer(owner, tag, ev_ts)`）
    - 每次回调后立即排空 `bot:drain_actions()` 并入队。

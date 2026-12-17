@@ -103,7 +103,20 @@ function BrokerMethods:submit(action, signal_ts)
     return o
 end
 
-function BrokerMethods:cancel(order_id, ts_us)
+function BrokerMethods:_remove_working(o)
+    local list = self._working_by_contract[o.contract]
+    if not list then return false end
+    for i = 1, #list do
+        if list[i] == o then
+            table.remove(list, i)
+            self._working_count = self._working_count - 1
+            return true
+        end
+    end
+    return false
+end
+
+function BrokerMethods:cancel(order_id, ts_us, clock)
     local o = self._by_id[order_id]
     if not o or o.leaves_qty == 0 then
         return
@@ -111,6 +124,27 @@ function BrokerMethods:cancel(order_id, ts_us)
     local arrive = ts_us + self._entry_latency_us
     if o.cancel_arrive_ts == nil or arrive < o.cancel_arrive_ts then
         o.cancel_arrive_ts = arrive
+        if clock then
+            clock:schedule(arrive, "order_cancel", { order_id = order_id })
+        end
+    end
+end
+
+-- 撤单到达独立时钟事件：无后续行情时也能按时撤单
+function BrokerMethods:process_cancel(order_id, ts_us, clock)
+    local o = self._by_id[order_id]
+    if not o or o.leaves_qty == 0 then
+        return
+    end
+    if o.cancel_arrive_ts == nil or ts_us < o.cancel_arrive_ts then
+        return
+    end
+    o.leaves_qty = 0
+    o.status = "canceled"
+    o.reason = "user_cancel"
+    self:_remove_working(o)
+    if clock then
+        self:_emit_order(clock, ts_us + self._resp_latency_us, o)
     end
 end
 
@@ -140,9 +174,11 @@ function BrokerMethods:match_slice(ts_us, entries, trading_day, clock)
                     local o = list[oi]
                     local done = false
 
-                    -- 1. 撤单先于委托到达（或委托尚未到达但撤单已到）
-                    if o.cancel_arrive_ts and o.cancel_arrive_ts <= ts_us
-                        and (o.arrive_ts > ts_us or o.cancel_arrive_ts <= o.arrive_ts) then
+                    -- 1. 严格早于当前快照到达的撤单优先成交前生效（同刻竞争先撮合再撤余）
+                    if o.cancel_arrive_ts and (
+                        o.cancel_arrive_ts < ts_us
+                        or (o.cancel_arrive_ts == ts_us and o.arrive_ts > ts_us)
+                    ) then
                         o.leaves_qty = 0
                         o.status = "canceled"
                         o.reason = "user_cancel"

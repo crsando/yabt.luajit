@@ -95,7 +95,7 @@ test("feed scan_dir, plan_days, extract_day_candidates, and deterministic slices
     helper.rmrf(dir)
 end)
 
-test("clock priority ordering (order_event < bar_flush < timer) and lazy cancel", function()
+test("clock priority ordering (order_cancel < order_event < bar_flush < timer), lazy cancel, and monotonic guard", function()
     local c = clock_m.new()
     local t1 = 1000LL
     local t2 = 2000LL
@@ -107,13 +107,48 @@ test("clock priority ordering (order_event < bar_flush < timer) and lazy cancel"
     c:set_bar_flush(t1)       -- 覆盖旧 bar_flush
     c:schedule(t1, "order_event", { tag = "ord1" })
     c:schedule(t1, "order_event", { tag = "fill1" })
+    c:schedule(t1, "order_cancel", { order_id = "o1" })
 
     eq(c:peek_ts(), t1)
+    local e0 = c:pop(); eq(e0.kind, "order_cancel"); eq(e0.payload.order_id, "o1")
     local e1 = c:pop(); eq(e1.kind, "order_event"); eq(e1.payload.tag, "ord1")
     local e2 = c:pop(); eq(e2.kind, "order_event"); eq(e2.payload.tag, "fill1")
     local e3 = c:pop(); eq(e3.kind, "bar_flush")
     local e4 = c:pop(); eq(e4.kind, "timer"); eq(e4.payload.tag, "b")
     eq(c:peek_ts(), nil, "canceled timer and replaced bar_flush pruned")
+
+    -- 虚拟时钟不允许倒退
+    c:set_now(t2)
+    eq(c:now(), t2)
+    local ok, err = pcall(function() c:set_now(t1) end)
+    assert(not ok and tostring(err):find("backwards", 1, true), "clock:set_now must reject backwards time")
+end)
+
+test("R8 extract_day_candidates ignores post-close OI adjustment ticks and non-continuous-only contracts", function()
+    local dir = helper.mkdtemp("feed_r8")
+    local day = 20250902
+    helper.write_ybt(dir .. "/20250902.ybt", day, {
+        { name = "IM2509", ticks = {
+            { ts_us = T.at(day, "14:59:59.500"), last = 6200, bid = 6199.8, ask = 6200.2, oi = 120000, volume = 50000, flags = 0 },
+            -- 盘后持仓调整快照（flags = 2），不得覆盖连续竞价 OI
+            { ts_us = T.at(day, "15:00:05.000"), last = 6200, bid = 0, ask = 0, oi = 999999, volume = 50000, flags = 2 },
+        } },
+        { name = "IM2512", ticks = {
+            -- 全天仅集合竞价快照（flags = 1），无连续竞价快照，不应进入有效候选池
+            { ts_us = T.at(day, "09:29:00.000"), last = 6000, bid = 5999.8, ask = 6000.2, oi = 888888, volume = 10, flags = 1 },
+        } },
+    })
+
+    local f = assert(feed.open(dir .. "/20250902.ybt"))
+    local cands = feed.extract_day_candidates(f)
+    f:close()
+
+    eq(#cands.IM, 1, "contract without continuous-session ticks excluded")
+    eq(cands.IM[1].contract, "IM2509")
+    eq(cands.IM[1].prev_oi, 120000, "must use last continuous-session OI, not post-close adjustment")
+    eq(cands.IM[1].prev_volume, 50000)
+
+    helper.rmrf(dir)
 end)
 
 print(string.format("feed_clock_test: %d passed", passed))

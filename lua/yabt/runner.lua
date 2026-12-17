@@ -6,8 +6,14 @@
 --   manifest.json / orders.csv / trades.csv / daily.csv
 -- 全部日期落盘为 "YYYY-MM-DD"，时间戳为北京时间 "YYYY-MM-DD HH:MM:SS.mmm"。
 --
-local time   = require "sibyl.time"
+local bit    = require "bit"
+local sibyl  = require "sibyl"
+local time   = sibyl.time
 local engine = require "yabt.engine"
+
+local bxor  = bit.bxor
+local band  = bit.band
+local tohex = bit.tohex
 
 local M = {}
 
@@ -21,12 +27,20 @@ end
 
 local function json_str(s)
     if s == nil then return "null" end
-    s = tostring(s):gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n')
+    s = tostring(s)
+        :gsub('\\', '\\\\')
+        :gsub('"', '\\"')
+        :gsub('\n', '\\n')
+        :gsub('\r', '\\r')
+        :gsub('\t', '\\t')
     return '"' .. s .. '"'
 end
 
 local function fmt_num(v)
     if v == nil then return "" end
+    if v ~= v or v == math.huge or v == -math.huge then
+        return "null"
+    end
     if v == math.floor(v) and math.abs(v) < 1e15 then
         return string.format("%.0f", v)
     end
@@ -36,6 +50,126 @@ end
 local function fmt_ts(ts)
     if ts == nil then return "" end
     return time.format(ts)
+end
+
+-- 双 32-bit FNV-1a 拼接为 16 位十六进制指纹（纯整数、零外部依赖、100% 确定性）
+local function fnv_hex64(s)
+    local h1 = 0x811c9dc5
+    local h2 = 0x01000193
+    for i = 1, #s do
+        local b = string.byte(s, i)
+        h1 = bxor(h1, b)
+        h1 = band(h1 * 0x01000193, 0xffffffff)
+        h2 = bxor(h2, b + i)
+        h2 = band(h2 * 0x85ebca6b, 0xffffffff)
+    end
+    return tohex(h1, 8) .. tohex(h2, 8)
+end
+
+local function is_array(t)
+    local n = #t
+    local count = 0
+    for k in pairs(t) do
+        count = count + 1
+        if type(k) ~= "number" or k < 1 or k > n or k ~= math.floor(k) then
+            return false
+        end
+    end
+    return count == n
+end
+
+-- 确定性 JSON 编码器（对象键严格按字典序排列，确保两次运行逐字节一致）
+local function encode_json(val, indent, depth)
+    depth = depth or 0
+    local tv = type(val)
+    if val == nil then
+        return "null"
+    elseif tv == "boolean" then
+        return val and "true" or "false"
+    elseif tv == "number" then
+        return fmt_num(val)
+    elseif tv == "string" then
+        return json_str(val)
+    elseif tv == "table" then
+        local pad = string.rep(indent, depth)
+        local inner = string.rep(indent, depth + 1)
+        if is_array(val) then
+            if #val == 0 then return "[]" end
+            local parts = {}
+            for i = 1, #val do
+                parts[i] = inner .. encode_json(val[i], indent, depth + 1)
+            end
+            return "[\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "]"
+        else
+            local keys = {}
+            for k in pairs(val) do
+                if type(k) == "string" or type(k) == "number" then
+                    keys[#keys + 1] = k
+                end
+            end
+            if #keys == 0 then return "{}" end
+            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+            local parts = {}
+            for i = 1, #keys do
+                local k = keys[i]
+                parts[i] = inner .. json_str(tostring(k)) .. ": " .. encode_json(val[k], indent, depth + 1)
+            end
+            return "{\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "}"
+        end
+    else
+        return json_str(tostring(val))
+    end
+end
+
+local function run_cmd_capture(cmd)
+    local p = io.popen(cmd)
+    if not p then return nil end
+    local out = p:read("*a")
+    p:close()
+    return out
+end
+
+local function dirname_of_fn(fn)
+    local info = debug.getinfo(fn, "S")
+    local src = info and info.source or ""
+    if src:sub(1, 1) == "@" then
+        src = src:sub(2)
+        return src:match("^(.*)/[^/]+$") or "."
+    end
+    return "."
+end
+
+local function collect_repo_info(dir)
+    local escaped = dir:gsub('"', '\\"')
+    local head = run_cmd_capture('git -C "' .. escaped .. '" rev-parse HEAD 2>/dev/null')
+    if head then
+        head = head:gsub("%s+$", "")
+    end
+    if not head or head == "" then
+        return { commit = nil, dirty = false, dirty_fingerprint = nil }
+    end
+    local status = run_cmd_capture('git -C "' .. escaped .. '" status --porcelain 2>/dev/null') or ""
+    local dirty = (status ~= "")
+    local dirty_fp = nil
+    if dirty then
+        local diff = run_cmd_capture('git -C "' .. escaped .. '" diff HEAD 2>/dev/null') or ""
+        dirty_fp = fnv_hex64(status .. "\0" .. diff)
+    end
+    return {
+        commit            = head,
+        dirty             = dirty,
+        dirty_fingerprint = dirty_fp,
+    }
+end
+
+local function compute_data_fingerprint(data_files)
+    local parts = {}
+    for i = 1, #data_files do
+        local f = data_files[i]
+        parts[i] = string.format("%d|%d|%d|%d|%s",
+            f.day, f.bytes or 0, f.nsymbols or 0, f.nrows or 0, f.sym_sig or "")
+    end
+    return fnv_hex64(table.concat(parts, "\n"))
 end
 
 local function write_file(path, content)
@@ -48,29 +182,84 @@ local function write_file(path, content)
 end
 
 local function write_manifest(out_dir, cfg, res)
-    local s = res.summary
-    local exec = cfg.execution or {}
-    local lines = {
-        "{",
-        '  "from_day": '        .. json_str(time.format_day(s.from_day)) .. ",",
-        '  "to_day": '          .. json_str(time.format_day(s.to_day)) .. ",",
-        '  "trading_days": '    .. tostring(s.trading_days) .. ",",
-        '  "warmup_days_req": ' .. tostring(s.warmup_days_req) .. ",",
-        '  "warmup_days_act": ' .. tostring(s.warmup_days_act) .. ",",
-        '  "ticks_processed": ' .. tostring(s.ticks_processed) .. ",",
-        '  "latency_ms": '      .. tostring(exec.latency_ms ~= nil and exec.latency_ms or 500) .. ",",
-        '  "book_size": '       .. tostring(exec.book_size == true) .. ",",
-        '  "initial_capital": ' .. fmt_num(s.initial_capital) .. ",",
-        '  "final_equity": '    .. fmt_num(s.final_equity) .. ",",
-        '  "net_pnl": '         .. fmt_num(s.net_pnl) .. ",",
-        '  "total_fees": '      .. fmt_num(s.total_fees) .. ",",
-        '  "total_orders": '    .. tostring(s.total_orders) .. ",",
-        '  "total_trades": '    .. tostring(s.total_trades) .. ",",
-        '  "luajit": '          .. json_str(jit and jit.version or _VERSION),
-        "}",
-        "",
+    local s    = res.summary
+    local meta = res.meta or {}
+    local exec = meta.execution or cfg.execution or {}
+
+    local yabt_dir  = dirname_of_fn(M.run)
+    local sibyl_dir = dirname_of_fn(sibyl.new_bot)
+
+    local skipped = {}
+    if s.skipped_days then
+        for i = 1, #s.skipped_days do
+            local item = s.skipped_days[i]
+            skipped[i] = {
+                day    = time.format_day(item.day),
+                reason = item.reason,
+            }
+        end
+    end
+
+    local data_files = meta.data_files or {}
+    local file_summaries = {}
+    for i = 1, #data_files do
+        local df = data_files[i]
+        file_summaries[i] = {
+            day      = time.format_day(df.day),
+            bytes    = df.bytes,
+            nsymbols = df.nsymbols,
+            nrows    = df.nrows,
+        }
+    end
+
+    local manifest = {
+        -- 保持既有顶层字段兼容
+        from_day         = time.format_day(s.from_day),
+        to_day           = time.format_day(s.to_day),
+        trading_days     = s.trading_days,
+        warmup_days_req  = s.warmup_days_req,
+        warmup_days_act  = s.warmup_days_act,
+        skipped_days     = skipped,
+        roll_rehydrate   = meta.roll_rehydrate ~= false,
+        ticks_processed  = s.ticks_processed,
+        latency_ms       = exec.latency_ms ~= nil and exec.latency_ms or 500,
+        book_size        = exec.book_size == true,
+        initial_capital  = s.initial_capital,
+        final_equity     = s.final_equity,
+        net_pnl          = s.net_pnl,
+        realized_pnl     = s.realized_pnl,
+        unrealized_pnl   = s.unrealized_pnl,
+        valuation_status = s.valuation_status or "ok",
+        total_fees       = s.total_fees,
+        total_orders     = s.total_orders,
+        total_trades     = s.total_trades,
+        luajit           = jit and jit.version or _VERSION,
+
+        -- 完整复现元数据
+        bot_id            = meta.bot_id,
+        symbols           = meta.symbols or {},
+        initial_contracts = meta.initial_contracts,
+        strategies        = meta.strategies or {},
+        executor          = meta.executor,
+        execution         = {
+            latency_ms          = exec.latency_ms ~= nil and exec.latency_ms or 500,
+            response_latency_ms = exec.response_latency_ms or 0,
+            slippage_ticks      = exec.slippage_ticks ~= nil and exec.slippage_ticks or 1,
+            book_size           = exec.book_size == true,
+        },
+        fees              = meta.fees or cfg.fees,
+        data              = {
+            fingerprint = compute_data_fingerprint(data_files),
+            days_loaded = #data_files,
+            files       = file_summaries,
+        },
+        repos             = {
+            yabt  = collect_repo_info(yabt_dir),
+            sibyl = collect_repo_info(sibyl_dir),
+        },
     }
-    write_file(out_dir .. "/manifest.json", table.concat(lines, "\n"))
+
+    write_file(out_dir .. "/manifest.json", encode_json(manifest, "  ", 0) .. "\n")
 end
 
 local function write_orders(out_dir, orders)
@@ -130,7 +319,7 @@ end
 
 local function write_daily(out_dir, daily)
     local rows = {
-        "trading_day,equity,daily_pnl,realized_pnl,unrealized_pnl,day_fees,total_fees,day_trades,open_contracts",
+        "trading_day,equity,daily_pnl,realized_pnl,unrealized_pnl,day_fees,total_fees,day_trades,open_contracts,valuation_status",
     }
     for i = 1, #daily do
         local d = daily[i]
@@ -144,6 +333,7 @@ local function write_daily(out_dir, daily)
             fmt_num(d.total_fees),
             tostring(d.day_trades),
             tostring(d.open_contracts),
+            d.valuation_status or "ok",
         }, ",")
     end
     rows[#rows + 1] = ""

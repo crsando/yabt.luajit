@@ -2,18 +2,20 @@
 -- yabt.clock: 虚拟时钟与确定性最小堆事件队列
 --
 -- 排序键严格为 (ts_us, priority, seq)：
---   1. order_event（成交/委托延迟回报，优先于同刻定时器和行情之后的处理）
---   2. bar_flush  （K 线兜底收线时刻）
---   3. timer      （Bot / Strategy 定时器）
+--   1. order_cancel（撤单到达，独立于行情快照驱动）
+--   2. order_event （成交/委托延迟回报，优先于同刻定时器和行情之后的处理）
+--   3. bar_flush   （K 线兜底收线时刻）
+--   4. timer       （Bot / Strategy 定时器）
 --
 -- 采用惰性取消（ev.canceled = true），支持 O(1) 取消与去重更新，零 pairs 遍历。
 --
 local M = {}
 
 local PRIORITY = {
-    order_event = 1,
-    bar_flush   = 2,
-    timer       = 3,
+    order_cancel = 1,
+    order_event  = 2,
+    bar_flush    = 3,
+    timer        = 4,
 }
 
 M.PRIORITY = PRIORITY
@@ -35,6 +37,9 @@ function ClockMethods:now()
 end
 
 function ClockMethods:set_now(ts_us)
+    if self._now_us ~= 0LL and ts_us < self._now_us then
+        error("yabt.clock: virtual time cannot move backwards", 2)
+    end
     self._now_us = ts_us
 end
 

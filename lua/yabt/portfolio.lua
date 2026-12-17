@@ -12,16 +12,53 @@ local min = math.min
 
 local M = {}
 
-local function resolve_fee_rule(fees_cfg, product)
-    if not fees_cfg then return nil end
-    if fees_cfg.rate ~= nil or fees_cfg.per_lot ~= nil then
-        return fees_cfg
+local function is_valid_nonneg(v)
+    return type(v) == "number" and v == v and v >= 0 and v < math.huge
+end
+
+local function validate_fee_rule(rule, product)
+    if type(rule) ~= "table" then
+        error(string.format(
+            "yabt.portfolio: missing fee rule for product '%s' (configure cfg.fees.%s, cfg.fees.default, or global cfg.fees.{rate|per_lot}; use { rate = 0 } for explicit zero-fee)",
+            tostring(product), tostring(product)
+        ), 3)
     end
-    return fees_cfg[product] or fees_cfg.default
+    if rule.rate == nil and rule.per_lot == nil then
+        error(string.format(
+            "yabt.portfolio: empty fee rule for product '%s' (must specify rate and/or per_lot)",
+            tostring(product)
+        ), 3)
+    end
+    if rule.rate ~= nil and not is_valid_nonneg(rule.rate) then
+        error(string.format(
+            "yabt.portfolio: invalid fees.%s.rate: %s",
+            tostring(product), tostring(rule.rate)
+        ), 3)
+    end
+    if rule.per_lot ~= nil and not is_valid_nonneg(rule.per_lot) then
+        error(string.format(
+            "yabt.portfolio: invalid fees.%s.per_lot: %s",
+            tostring(product), tostring(rule.per_lot)
+        ), 3)
+    end
+    return rule
+end
+
+local function resolve_fee_rule(fees_cfg, product)
+    if type(fees_cfg) ~= "table" then
+        return validate_fee_rule(nil, product)
+    end
+    if fees_cfg.rate ~= nil or fees_cfg.per_lot ~= nil then
+        return validate_fee_rule(fees_cfg, product)
+    end
+    local rule = fees_cfg[product]
+    if rule == nil then
+        rule = fees_cfg.default
+    end
+    return validate_fee_rule(rule, product)
 end
 
 local function calc_fee(rule, price, qty, mult)
-    if not rule then return 0 end
     local f = 0
     if rule.rate then
         f = f + price * qty * mult * rule.rate
@@ -34,6 +71,10 @@ end
 
 local PortfolioMethods = {}
 
+function PortfolioMethods:validate_product_fee(product)
+    return resolve_fee_rule(self._fees_cfg, product)
+end
+
 function PortfolioMethods:_ensure_pos(contract)
     local p = self._pos[contract]
     if p then return p end
@@ -44,7 +85,6 @@ function PortfolioMethods:_ensure_pos(contract)
         multiplier   = spec.multiplier,
         qty          = 0,
         avg_price    = 0,
-        last_price   = 0,
         realized_pnl = 0,
     }
     self._pos[contract] = p
@@ -52,14 +92,15 @@ function PortfolioMethods:_ensure_pos(contract)
     return p
 end
 
--- 更新最新有效价（仅 last > 0 更新）
+-- 更新最新有效市场价（仅 last > 0 更新；建仓前同样记录，与成交价/持仓成本彻底隔离）
 function PortfolioMethods:mark_price(contract, price)
     if price and price > 0 then
-        local p = self._pos[contract]
-        if p then
-            p.last_price = price
-        end
+        self._market_prices[contract] = price
     end
+end
+
+function PortfolioMethods:get_mark_price(contract)
+    return self._market_prices[contract]
 end
 
 function PortfolioMethods:on_fill(fill, trading_day)
@@ -98,8 +139,6 @@ function PortfolioMethods:on_fill(fill, trading_day)
         end
     end
 
-    p.last_price = fill.price
-
     self._trades[#self._trades + 1] = {
         trading_day  = trading_day,
         trade_id     = fill.trade_id,
@@ -121,26 +160,35 @@ end
 
 function PortfolioMethods:unrealized_pnl()
     local u = 0
+    local missing_mark = false
     local cs = self._contract_list
+    local mps = self._market_prices
     for i = 1, #cs do
-        local p = self._pos[cs[i]]
-        if p.qty ~= 0 and p.last_price > 0 then
-            u = u + (p.last_price - p.avg_price) * p.qty * p.multiplier
+        local c = cs[i]
+        local p = self._pos[c]
+        if p.qty ~= 0 then
+            local mpx = mps[c]
+            if mpx and mpx > 0 then
+                u = u + (mpx - p.avg_price) * p.qty * p.multiplier
+            else
+                missing_mark = true
+            end
         end
     end
-    return u
+    return u, missing_mark
 end
 
 function PortfolioMethods:account_snapshot()
-    local upnl = self:unrealized_pnl()
+    local upnl, missing_mark = self:unrealized_pnl()
     local eq = self._initial_capital + self._realized_pnl + upnl - self._total_fees
     return {
-        equity         = eq,
-        available      = eq,
-        margin         = 0,
-        realized_pnl   = self._realized_pnl,
-        unrealized_pnl = upnl,
-        total_fees     = self._total_fees,
+        equity           = eq,
+        available        = eq,
+        margin           = 0,
+        realized_pnl     = self._realized_pnl,
+        unrealized_pnl   = upnl,
+        total_fees       = self._total_fees,
+        valuation_status = missing_mark and "missing_mark" or "ok",
     }
 end
 
@@ -155,15 +203,16 @@ function PortfolioMethods:snapshot_day(trading_day)
         end
     end
     local row = {
-        trading_day    = trading_day,
-        equity         = snap.equity,
-        daily_pnl      = daily_pnl,
-        realized_pnl   = snap.realized_pnl,
-        unrealized_pnl = snap.unrealized_pnl,
-        day_fees       = self._day_fees,
-        total_fees     = snap.total_fees,
-        day_trades     = self._day_trades,
-        open_contracts = open_cnt,
+        trading_day      = trading_day,
+        equity           = snap.equity,
+        daily_pnl        = daily_pnl,
+        realized_pnl     = snap.realized_pnl,
+        unrealized_pnl   = snap.unrealized_pnl,
+        day_fees         = self._day_fees,
+        total_fees       = snap.total_fees,
+        day_trades       = self._day_trades,
+        open_contracts   = open_cnt,
+        valuation_status = snap.valuation_status,
     }
     self._daily[#self._daily + 1] = row
     self._prev_day_equity = snap.equity
@@ -207,6 +256,7 @@ function M.new(cfg)
         _prev_day_equity = cap,
         _fees_cfg        = cfg.fees,
         _pos             = {},
+        _market_prices   = {},
         _contract_list   = {},
         _realized_pnl    = 0,
         _total_fees      = 0,
