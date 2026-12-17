@@ -1,0 +1,6 @@
+.alma-snapshots
+.cache/
+runs/
+__pycache__/
+*.tmp-*
+.DS_Store
