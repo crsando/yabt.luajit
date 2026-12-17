@@ -1046,6 +1046,53 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
         eq(res.trades[5].contract, "IM2512"); eq(res.trades[5].side, "buy");  eq(res.trades[5].qty, 1)
         helper.rmrf(dir)
     end
+
+    -- 12d. 日终 day_end 撤单不得在当日盘后继续重试并偷渡隔夜，应由次日 on_day_begin 统一追单
+    do
+        local d1, d2 = 20250902, 20250903
+        local dir = helper.mkdtemp("r5d")
+        helper.write_ybt(dir .. "/20250902.ybt", d1, {
+            { name = "IM2509", ticks = {
+                make_tick(d1, "14:59:30.000", 6200, { volume = 10 }),
+                -- 15:00:00.500 超过收盘宽限前推一条盘后快照（flags=2），触发 15:00 bar 兜底收线但无后续连续竞价盘口
+                make_tick(d1, "15:25:00.000", 6200, { flags = 2, volume = 10 }),
+            } },
+        })
+        helper.write_ybt(dir .. "/20250903.ybt", d2, {
+            { name = "IM2509", ticks = {
+                make_tick(d2, "09:30:00.500", 6210, { bid = 6209.8, ask = 6210.2, volume = 10 }),
+            } },
+        })
+        local strat = sibyl.new_strategy()
+        function strat:on_start(ctx)
+            self.inst = ctx:subscribe("IM2509")
+            ctx:bars(self.inst, "1m")
+        end
+        function strat:on_bar(ctx, inst)
+            if ctx:trading_day() == d1 then
+                ctx:set_target(inst, 1)
+            end
+        end
+        local res = yabt.run({
+            strategy        = strat,
+            data_dir        = dir,
+            from            = "2025-09-02",
+            to              = "2025-09-03",
+            warmup_days     = 0,
+            executor_params = { chase = true },
+            execution       = { latency_ms = 500, slippage_ticks = 0 },
+            fees            = { IM = { rate = 0 } },
+        })
+        -- 订单 1 在 d1 收盘被 day_end 撤单；订单 2 必须由 d2 on_day_begin(00:00:00) 发出并在 d2 开盘成交
+        eq(#res.orders, 2)
+        eq(res.orders[1].status, "canceled")
+        eq(res.orders[1].reason, "day_end")
+        eq(res.orders[2].status, "filled")
+        eq(res.orders[2].signal_ts, T.day_base_us(d2), "chase order after day_end must be submitted on next day_begin, not post-close")
+        eq(#res.trades, 1)
+        eq(res.trades[1].trading_day, d2)
+        helper.rmrf(dir)
+    end
 end)
 
 -- 13. R8 回归：换月先重暖机再回调 on_roll（策略可按新合约指标迁移自定义状态），且不改写同 Bot 其他标的历史

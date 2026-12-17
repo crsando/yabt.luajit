@@ -54,3 +54,18 @@ make bench
 ### 结论
 
 全部 4.74 亿 tick：单 VM 约 21 秒，逐 tick lock-step 约 74 分钟。→ tick 主循环留在单 VM，actor 用在粗粒度，见 [design.md §2](design.md#2-核心决定)。
+
+## 2026-12-17：M2 完整引擎（R1–R8 修复后）全年验收与 JIT 核查
+
+**版本**：`yabt.luajit` `78a7628` + `sibyl.luajit` `1ef414d`（含 `day_end` 不盘后重试修正）。
+**数据**：2025-09 样本（`bench-replay`）与 2025 全年 IM.main（243 交易日 + 13 天暖机，7,232,719 ticks）。
+
+| 场景 | tick 数 | 耗时 | 速度 | 备注 |
+|---|---:|---:|---:|---|
+| `bench/replay.lua` B（全市场 28 合约归并） | 11,690,866 | 0.559s | **20.90 M/s** | 稳态复测 |
+| `bench/replay.lua` D（B + 4 挂单） | 11,690,866 | 0.622s | **18.80 M/s** | 稳态复测 |
+| `examples/run_demo.lua` 2025 全年 IM（完整引擎 + 15m/60m K线 + EMA + 换月重暖机） | 7,232,719 | 3.112s（热盘）/ ~2.0s（`-jp` 二次热盘） | **2.3–3.6 M/s** | 含 256 个日文件 mmap 开闭与落盘 |
+| `examples/run_demo.lua` 2025-09 13 日（`-joff`） | 765,069 | 1.873s | 0.41 M/s | JIT 关闭对照 |
+
+- `luajit -jp=vf` 采样结果（2025 全年 IM）：**92% Compiled**、5% JIT Compiler、3% C code（`open`/`close`）、**0% Interpreted / 0% GC**。
+- `luajit -jv` 仅见按日切换/初始化路径上的少量 `FNEW`/`UCLO` 与短循环退出，单合约热路径 `feed.lua:185` 稳定编译为根 trace。

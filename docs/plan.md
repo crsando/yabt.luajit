@@ -22,24 +22,24 @@ M0 基础 ─ M1 数据 ─ M2 最小闭环 ─ M3 中金所规则和账户 ─ 
 - `feed.lua`：多日、多合约归并，按时间片输出；暖机窗口自动回溯；合约按需过滤（活跃合约 ∪ 持仓/在途合约）
 - （按需）全量导出 4 年 `.ybt` 与校验
 
-## M2 最小闭环（S3：接入 `sibyl.luajit`） ⬅ 当前阶段
+## M2 最小闭环（S3：接入 `sibyl.luajit`） ✅
 
-- `clock.lua`（虚拟时钟、确定性最小堆）、`engine.lua`（[时间片顺序](host-architecture.md#3-时间片主循环顺序enginelua)）
-- `sim/broker.lua`：阶段一默认无条件吃单 + 可配置滑点（留 `book_size = true` 开关）、强制 `latency_ms > 0`、封板不成交、CTP 回报顺序
-- `portfolio.lua` 简化版：净持仓、已实现/浮动盈亏、按品种费率（`rate` / `per_lot`），不做保证金
-- `runner.lua` + `init.lua`：`yabt.run(cfg)` 与产物目录（`manifest.json` / `orders.csv` / `trades.csv` / `daily.csv`）
-- 全套离线测试（合成 `.ybt`、手工小账本、确定性双跑、无未来函数截断、主力换月双腿撮合）
+- [x] `clock.lua`（单调虚拟时钟、确定性最小堆，含 `order_cancel` 独立撤单到达事件）、`engine.lua`（[时间片顺序](host-architecture.md#3-时间片主循环顺序enginelua)）
+- [x] `sim/broker.lua`：阶段一默认无条件吃单 + 可配置滑点（留 `book_size = true` 开关）、强制 `latency_ms > 0`、封板不成交、CTP 回报顺序与撤单竞争
+- [x] `portfolio.lua` 简化版：净持仓、独立市场盯市价、已实现/浮动盈亏、按品种显式费率校验（缺失报错），不做保证金
+- [x] `runner.lua` + `init.lua`：`yabt.run(cfg)` 与可复现产物目录（完整 `manifest.json` / `orders.csv` / `trades.csv` / `daily.csv`）
+- [x] 全套离线测试（合成 `.ybt`、手工小账本、确定性双跑、无未来函数截断、主力换月双腿撮合、R1–R8 审阅回归）
 
-**完成标准**
+**完成标准（2026-12-17 验收通过）**
 
-- 手工小账本：10 笔左右的短路径，账目和人工计算一致
-- **确定性**：连跑两次 `trades.csv` 字节相同（这条会抓到 `pairs` 的问题）
-- **无未来函数**：数据截断在 T，T 之前的成交字节相同
-- 延迟 ≤ 0 启动报错；信号所在快照不会成交
-- K 线和 kline 的 `research/b_regime_2022_2025/data/bars_15m.parquet` 抽样对比一致，差异有解释
-- IM 单品种 2025 全年一次跑通；全市场 ≥ 5M tick/s，主循环无 trace abort
+- [x] 手工小账本：开/加/平/反手/收盘盯市与人工计算及 `trades` 独立现金流重建一致（`tests/engine_test.lua`）
+- [x] **确定性**：连跑两次 `manifest.json` / `orders.csv` / `trades.csv` / `daily.csv` 逐字节一致
+- [x] **无未来函数**：具体合约数据截断与逻辑合约首日缺 `T-1` 候选双路径验证通过
+- [x] 延迟 ≤ 0 启动报错；信号所在快照绝不成交
+- [x] K 线与 kline 的 `research/b_regime_2022_2025/data/bars_15m.parquet` 抽样对比（2025-09-02..05 IM2509 共 64 根）：`ts_start`/`ts_end`/`high`/`low`/`close` 64/64 零误差；3 根 `open` 差异源于整点零成交快照（`delta_vol == 0`），`sibyl.bars` 按规范跳过零成交快照而 kline 取首条快照，差异已解释
+- [x] IM 单品种 2025 全年一次跑通（243 交易日 + 13 天暖机，7,232,719 ticks，386 笔成交）；全市场 `bench-replay` 20.90M tick/s，完整引擎 `-jp=vf` 实测 92% Compiled / 0% Interpreted / 0% GC（见 [benchmarks.md](benchmarks.md)）
 
-## M3 中金所规则和账户
+## M3 中金所规则和账户 ⬅ 下一阶段（可先做 M4 轻量交叉核对）
 
 - `IM.main` 主力映射和换月（从 M4 提前：swing 会隔夜，跨月回测离不开）
 - 持仓批次、保证金冻结、资金校验拒单
