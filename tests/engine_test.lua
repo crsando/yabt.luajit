@@ -299,7 +299,6 @@ test("warmup + Bot OI/major roll executes both legs and rehydrates new contract 
 
     local seen_sma_day3 = {}
     local strat = sibyl.new_strategy {
-        symbol     = "IM.main",
         period     = "1m",
         history    = 2,
         indicators = { sma = { "sma", period = 2 } },
@@ -316,6 +315,7 @@ test("warmup + Bot OI/major roll executes both legs and rehydrates new contract 
 
     local res = yabt.run({
         strategy       = strat,
+        symbol         = "IM.main",
         data_dir       = dir,
         from           = "2025-09-15",
         to             = "2025-09-16",
@@ -373,7 +373,6 @@ test("no-lookahead truncation and byte-identical determinism across two runs", f
 
     local function make_bot()
         local strat = sibyl.new_strategy {
-            symbol     = "IM2509",
             period     = "1m",
             history    = 2,
             indicators = {
@@ -385,7 +384,7 @@ test("no-lookahead truncation and byte-identical determinism across two runs", f
             self:set_target(inst, self.fast[0] > self.slow[0] and 1 or -1)
         end
         return sibyl.new_bot {
-            strategies = { { id = "ema", strategy = strat } },
+            strategies = { { id = "ema", strategy = strat, symbol = "IM2509" } },
         }
     end
 
@@ -1010,7 +1009,6 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
             } },
         })
         local strat = sibyl.new_strategy {
-            symbol  = "IM.main",
             period  = "1m",
             on_roll = "roll",
         }
@@ -1021,6 +1019,7 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
         end
         local res = yabt.run({
             strategy          = strat,
+            symbol            = "IM.main",
             data_dir          = dir,
             from              = "2025-09-15",
             to                = "2025-09-16",

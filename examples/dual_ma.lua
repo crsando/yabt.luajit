@@ -10,10 +10,9 @@
 local sibyl = require "sibyl"
 local yabt  = require "yabt"
 
--- 1. 策略：静态声明式单周期快慢均线（只通过 self:set_target 输出理论目标仓位）
+-- 1. 策略：与品种解耦的静态声明式单周期双均线（只通过 self:set_target 输出理论目标仓位）
 local DualMA = sibyl.new_strategy {
     name       = "dual_ma",
-    symbol     = "IM.main",
     period     = "15m",
     indicators = {
         fast = { "sma", period = 5 },
@@ -30,9 +29,9 @@ function DualMA:on_bar(inst)
     end
 end
 
--- 2. 装配 Bot（省略 executor 默认使用 sibyl 内置 simple_executor）并运行回测（自动归档到 runs_dir）
+-- 2. 装配 Bot（绑定标的 symbol，省略 executor 默认使用 simple_executor）并运行回测（自动归档到 runs_dir）
 yabt.run {
-    bot             = sibyl.new_bot { name = "dual_ma", strategy = DualMA },
+    bot             = sibyl.new_bot { name = "dual_ma", strategy = DualMA, symbol = "IM.main" },
     from            = "2025-09-12",
     to              = "2025-09-30",
     initial_capital = 1000000,

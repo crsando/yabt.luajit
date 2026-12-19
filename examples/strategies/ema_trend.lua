@@ -11,7 +11,6 @@ local sibyl = require "sibyl"
 local strat = sibyl.new_strategy({
     name     = "ema_trend",
     defaults = {
-        symbol   = "IM.main",
         period   = "15m",
         trend_tf = "60m",
         fast     = 10,
@@ -24,7 +23,8 @@ local strat = sibyl.new_strategy({
 
 function strat:on_start()
     local p = self.params
-    self.inst  = self:subscribe(p.symbol)
+    assert(self.symbol, "ema_trend: requires 'symbol' bound on Bot")
+    self.inst  = self:subscribe(self.symbol)
     self.b_sig = self:subscribe_bars(self.inst, p.period,   { history = 2 })
     self.b_tf  = self:subscribe_bars(self.inst, p.trend_tf, { history = 1, on_bar = false })
 

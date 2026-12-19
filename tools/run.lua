@@ -9,7 +9,7 @@
 --       --from 2025-09-12 --to 2025-09-30 --fee IM=0.000023
 --
 --   luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
---       --param symbol=IM2509 --param fast=5 --param slow=20 \
+--       --symbol IM2509 --param fast=5 --param slow=20 \
 --       --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0 --no-save
 --
 local argparse = require "argparse"
@@ -70,6 +70,7 @@ local parser = argparse("yabt-run", "Run a sibyl Bot or Strategy backtest on yab
 
 parser:option("--bot", "Bot module name or .lua file path (e.g. examples.bots.im_demo_bot)")
 parser:option("--strategy", "Strategy module name or .lua file path (wrapped with default simple_executor)")
+parser:option("-s --symbol", "Instrument symbol to bind when using --strategy (e.g. IM.main or IM2509)")
 parser:option("-d --data", "Tick .ybt data directory (default: ~/.yabt.luajit/config.lua or ~/data/yabt/ticks)")
 parser:option("--from", "Start trading day (YYYY-MM-DD or YYYYMMDD)")
 parser:option("--to", "End trading day (YYYY-MM-DD or YYYYMMDD)")
@@ -98,8 +99,8 @@ end
 
 local bot
 if args.bot then
-    if #(args.param or {}) > 0 or #(args.exec_param or {}) > 0 then
-        parser:error("--param / --exec-param can only be used with --strategy")
+    if args.symbol or #(args.param or {}) > 0 or #(args.exec_param or {}) > 0 then
+        parser:error("--symbol / --param / --exec-param can only be used with --strategy")
     end
     bot = load_target(args.bot)
 else
@@ -109,6 +110,7 @@ else
     bot = sibyl.new_bot {
         name            = strat.name or "cli_bot",
         strategy        = strat,
+        symbol          = args.symbol,
         strategy_params = next(sparams) and sparams or nil,
         executor_params = next(exec_params) and exec_params or nil,
     }

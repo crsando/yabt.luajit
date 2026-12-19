@@ -20,18 +20,18 @@
 下面与 [examples/strategies/ema_trend.lua](examples/strategies/ema_trend.lua) 和 [examples/bots/im_demo_bot.lua](examples/bots/im_demo_bot.lua) 一致，可直接运行：
 
 ```lua
--- 1) 信号层 Strategy（只表达理论目标仓位，不关心订单细节；单周期静态策略也可用纯声明式，见 examples/dual_ma.lua）
+-- 1) 信号层 Strategy（与品种解耦，只表达理论目标仓位；单周期静态策略也可用纯声明式，见 examples/dual_ma.lua）
 local sibyl = require "sibyl"
 
 local strat = sibyl.new_strategy({
     name     = "ema_trend",
-    defaults = { symbol = "IM.main", period = "15m", trend_tf = "60m", fast = 10, slow = 30, trend_n = 15, qty = 1 },
+    defaults = { period = "15m", trend_tf = "60m", fast = 10, slow = 30, trend_n = 15, qty = 1 },
     on_roll  = "roll", -- 主力换月时自动移仓到新合约（默认 "close" 平旧不开新）
 })
 
 function strat:on_start()
     local p = self.params
-    self.inst  = self:subscribe(p.symbol)
+    self.inst  = self:subscribe(self.symbol)
     self.b_sig = self:subscribe_bars(self.inst, p.period,   { history = 2 })
     self.b_tf  = self:subscribe_bars(self.inst, p.trend_tf, { history = 1, on_bar = false })
     self.fast  = self.b_sig:indicator { "ema", period = p.fast, history = 2 }
@@ -53,12 +53,12 @@ end
 ```
 
 ```lua
--- 2) 装配 Bot 并用 yabt.run(cfg) 跑回测（完整脚本见 examples/run_demo.lua）
+-- 2) 装配 Bot（在此绑定标的 symbol）并用 yabt.run(cfg) 跑回测（完整脚本见 examples/run_demo.lua）
 local yabt = require "yabt"
 
 local mybot = sibyl.new_bot {
     name       = "im_demo_bot",
-    strategies = { { id = "ema_15m_60m", strategy = strat, weight = 1.0 } },
+    strategies = { { id = "ema_15m_60m", strategy = strat, symbol = "IM.main", weight = 1.0 } },
     executor   = "simple_executor",
     executor_params = {
         max_abs_pos      = { IM = 2 },
@@ -132,9 +132,9 @@ luajit examples/run_demo.lua
 luajit tools/run.lua --bot examples.bots.im_demo_bot \
     --from 2025-01-02 --to 2025-12-31 --fee IM=0.000023
 
-# 跑单策略并覆写参数（纯内存不落盘 + 零滑点零费率对照核对）
+# 跑单策略并绑定标的、覆写参数（纯内存不落盘 + 零滑点零费率对照核对）
 luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
-    --param symbol=IM2509 --param fast=5 --param slow=20 \
+    --symbol IM2509 --param fast=5 --param slow=20 \
     --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0 --no-save
 ```
 

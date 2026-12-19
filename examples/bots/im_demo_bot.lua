@@ -10,9 +10,9 @@ local mybot = sibyl.new_bot {
         {
             id       = "ema_15m_60m",
             strategy = EmaTrend,
+            symbol   = "IM.main",
             weight   = 1.0,
             params   = {
-                symbol   = "IM.main",
                 period   = "15m",
                 trend_tf = "60m",
                 fast     = 10,

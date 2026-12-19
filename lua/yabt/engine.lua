@@ -38,6 +38,8 @@ local function create_bot(cfg)
         local b_cls = sibyl.new_bot {
             name            = cfg.strategy.name or "bot",
             strategy        = cfg.strategy,
+            symbol          = cfg.symbol,
+            symbols         = cfg.symbols,
             strategy_params = cfg.strategy_params,
             executor        = cfg.executor,
             executor_params = cfg.executor_params,
@@ -482,10 +484,12 @@ function M.run(cfg)
     for i = 1, #bot._strategies do
         local srec = bot._strategies[i]
         strategies_meta[i] = {
-            id     = srec.id,
-            name   = srec.instance and srec.instance.name or srec.id,
-            weight = srec.weight,
-            params = srec.instance and srec.instance.params or nil,
+            id      = srec.id,
+            name    = srec.instance and srec.instance.name or srec.id,
+            symbol  = srec.symbol,
+            symbols = srec.symbols,
+            weight  = srec.weight,
+            params  = srec.instance and srec.instance.params or nil,
         }
     end
 
