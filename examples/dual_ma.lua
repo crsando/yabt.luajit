@@ -37,8 +37,8 @@ function DualMA:on_roll()
     return "roll"
 end
 
--- 2. 装配 Bot（省略 executor 默认使用 sibyl 内置 simple_executor）并运行回测
-local res = yabt.run {
+-- 2. 装配 Bot（省略 executor 默认使用 sibyl 内置 simple_executor）并运行回测（自动归档到 runs_dir）
+yabt.run {
     bot             = sibyl.new_bot { name = "dual_ma", strategy = DualMA },
     from            = "2025-09-12",
     to              = "2025-09-30",
@@ -46,5 +46,3 @@ local res = yabt.run {
     execution       = { latency_ms = 500, slippage_ticks = 1 },
     fees            = { IM = { rate = 0.000023 } },
 }
-
-yabt.print_summary(res)
