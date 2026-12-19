@@ -1,9 +1,24 @@
 [project]
-name = "yabt-tools"
+name = "yabt-webui"
 version = "0.1.0"
-description = "Python tooling and read-only WebUI for yabt.luajit"
+description = "Python tooling and read-only FastAPI WebUI for yabt.luajit"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+]
 
-[tool.uv]
-package = false
+[dependency-groups]
+dev = [
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+yabt-webui = "webui.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["webui"]

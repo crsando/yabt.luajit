@@ -1,18 +1,18 @@
 # yabt WebUI
 
-本地只读回测结果查看与逐笔审计工作台，零外部 Python 依赖、零前端构建工具。
+基于 FastAPI + Uvicorn 的只读回测结果查看与逐笔审计工作台，零前端构建工具。
 
 ## 启动
 
-使用 `uv` 管理和运行 Python（见根目录 [pyproject.toml](../pyproject.toml)）：
+使用 `uv` 管理和运行 Python（见根目录 [pyproject.toml](../pyproject.toml)，已注册 `yabt-webui` 命令）：
 
 ```bash
 make web
-# 或自定义目录、监听地址与端口：
-uv run python -m webui.server --runs-dir ~/data/yabt/runs --data-dir ~/data/yabt/ticks --host 0.0.0.0 --port 8765
+# 或直接调用脚本命令并自定义目录、监听地址与端口：
+uv run yabt-webui --runs-dir ~/data/yabt/runs --data-dir ~/data/yabt/ticks --host 0.0.0.0 --port 8765
 ```
 
-默认监听 `0.0.0.0:8765`（允许局域网访问；如需仅限本机请加 `--host 127.0.0.1`），自动读取 `~/.yabt.luajit/config.lua` 中的 `runs_dir` 和 `data_dir`（不存在时默认 `~/data/yabt/runs` 与 `~/data/yabt/ticks`）。
+默认监听 `0.0.0.0:8765`（允许局域网访问；如需仅限本机请加 `--host 127.0.0.1`），自动读取 `~/.yabt.luajit/config.lua` 中的 `runs_dir` 和 `data_dir`（不存在时默认 `~/data/yabt/runs` 与 `~/data/yabt/ticks`）。接口文档可访问 `/docs`。
 
 ## 主要功能
 
@@ -26,7 +26,7 @@ uv run python -m webui.server --runs-dir ~/data/yabt/runs --data-dir ~/data/yabt
 
 | 文件 | 职责 |
 |---|---|
-| `webui/server.py` | 零依赖 `ThreadingHTTPServer`，提供只读 JSON API、静态资源与 K 线 LRU 缓存 |
+| `webui/server.py` | FastAPI + Uvicorn 服务端，提供只读 JSON API、静态资源托管与 K 线 LRU 缓存 |
 | `webui/data.py` | 读取 `runs/`、独立账本核对、KPI 计算、换月识别、多运行配置 diff |
 | `webui/export_bars.lua` | 复用 `yabt.feed` + `sibyl.bars` 同口径合成单合约 K 线 JSON |
 | `webui/static/` | 原生 `index.html`、`style.css`、`app.js` 与离线版 Lightweight Charts v4.2.3 |

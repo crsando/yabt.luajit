@@ -48,7 +48,7 @@ dual-ma:
 	$(LUAJIT) examples/dual_ma.lua
 
 web:
-	$(UV) run python -m webui.server
+	$(UV) run yabt-webui
 
 bench: bench-replay bench-actor
 

@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Read-only local WebUI & JSON API for yabt.luajit runs (zero third-party Python deps)."""
+"""Read-only local WebUI & JSON API for yabt.luajit powered by FastAPI + Uvicorn."""
 
 from __future__ import annotations
 
 import argparse
 from collections import OrderedDict
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import mimetypes
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import threading
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+import uvicorn
 
 try:
     from webui.data import RunsStore, load_global_config, parse_bj_wall_sec
@@ -67,7 +68,6 @@ def snap_trades_to_bars(bars: list[dict[str, Any]], trades: list[dict[str, Any]]
         fill_sec = parse_bj_wall_sec(tr.get("fill_ts"))
         if fill_sec is None:
             continue
-        # Binary search for last bar with bar_time <= fill_sec
         lo, hi = 0, len(bar_times) - 1
         idx = -1
         while lo <= hi:
@@ -79,7 +79,6 @@ def snap_trades_to_bars(bars: list[dict[str, Any]], trades: list[dict[str, Any]]
                 hi = mid - 1
         if idx < 0:
             idx = 0
-        # If fill_sec falls before this bar's end or is the last bar of session, snap here
         if idx + 1 < len(bar_times) and fill_sec >= bar_ends[idx] and fill_sec >= bar_times[idx + 1]:
             idx += 1
 
@@ -145,243 +144,177 @@ def export_contract_bars(
     return json.loads(proc.stdout)
 
 
-class YabtWebServer(ThreadingHTTPServer):
-    allow_reuse_address = True
+def create_app(store: RunsStore, luajit_bin: str | None = None) -> FastAPI:
+    app = FastAPI(title="yabt WebUI", description="Read-only backtest runs browser and auditor")
+    luajit = luajit_bin or shutil.which("luajit")
+    bar_cache = BarCache(max_size=64)
 
-    def __init__(
-        self,
-        server_address: tuple[str, int],
-        store: RunsStore,
-        luajit_bin: str | None = None,
-    ):
-        self.store = store
-        self.luajit_bin = luajit_bin or shutil.which("luajit")
-        self.bar_cache = BarCache(max_size=64)
-        super().__init__(server_address, YabtRequestHandler)
-
-
-class YabtRequestHandler(BaseHTTPRequestHandler):
-    server: YabtWebServer
-
-    def log_message(self, fmt: str, *args: Any) -> None:
-        # Concise request log to stderr
-        print(f"[yabt-webui] {self.address_string()} {fmt % args}")
-
-    def _send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _send_error_json(self, status: int, message: str) -> None:
-        self._send_json({"error": message}, status=status)
-
-    def _serve_static(self, rel: str) -> None:
-        if rel in ("", "/"):
-            rel = "index.html"
-        else:
-            rel = rel.lstrip("/")
+    def _load_bundle(run_id: str) -> dict[str, Any]:
         try:
-            target = (STATIC_DIR / rel).resolve()
-            target.relative_to(STATIC_DIR.resolve())
-        except Exception:
-            self._send_error_json(HTTPStatus.FORBIDDEN, "forbidden")
-            return
-        if not target.is_file():
-            self._send_error_json(HTTPStatus.NOT_FOUND, "not found")
-            return
-        ctype, _ = mimetypes.guess_type(str(target))
-        if not ctype:
-            ctype = "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
-            ctype += "; charset=utf-8"
-        data = target.read_bytes()
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        cache = "public, max-age=86400" if "vendor/" in rel else "no-cache"
-        self.send_header("Cache-Control", cache)
-        self.end_headers()
-        self.wfile.write(data)
-
-    def do_GET(self) -> None:
-        parsed = urlparse(self.path)
-        path = unquote(parsed.path)
-        qs = parse_qs(parsed.query)
-
-        if path == "/" or path.startswith("/static/"):
-            rel = "index.html" if path == "/" else path[len("/static/"):]
-            self._serve_static(rel)
-            return
-
-        if not path.startswith("/api/"):
-            self._send_error_json(HTTPStatus.NOT_FOUND, "not found")
-            return
-
-        try:
-            self._handle_api(path, qs)
+            return store.load_run_bundle(run_id)
         except FileNotFoundError as exc:
-            self._send_error_json(HTTPStatus.NOT_FOUND, str(exc))
-        except ValueError as exc:
-            self._send_error_json(HTTPStatus.BAD_REQUEST, str(exc))
-        except Exception as exc:
-            self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc))
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    def _handle_api(self, path: str, qs: dict[str, list[str]]) -> None:
-        store = self.server.store
+    @app.get("/")
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
 
-        if path == "/api/meta":
-            self._send_json({
-                "runs_dir": str(store.runs_dir),
-                "data_dir": str(store.data_dir) if store.data_dir else None,
-                "luajit_available": bool(self.server.luajit_bin),
-                "data_dir_exists": bool(store.data_dir and store.data_dir.is_dir()),
-            })
-            return
+    @app.get("/api/meta")
+    def api_meta() -> dict[str, Any]:
+        return {
+            "runs_dir": str(store.runs_dir),
+            "data_dir": str(store.data_dir) if store.data_dir else None,
+            "luajit_available": bool(luajit),
+            "data_dir_exists": bool(store.data_dir and store.data_dir.is_dir()),
+        }
 
-        if path == "/api/runs":
-            bot = qs.get("bot", [None])[0]
-            q = qs.get("q", [None])[0]
-            runs = store.list_runs(bot=bot, query=q)
-            self._send_json({"runs": runs, "total": len(runs)})
-            return
+    @app.get("/api/runs")
+    def api_runs(bot: str | None = None, q: str | None = None) -> dict[str, Any]:
+        runs = store.list_runs(bot=bot, query=q)
+        return {"runs": runs, "total": len(runs)}
 
-        if path == "/api/compare":
-            raw_ids = qs.get("ids", [""])[0]
-            ids = [x.strip() for x in raw_ids.split(",") if x.strip()]
-            if len(ids) < 2:
-                raise ValueError("compare requires at least 2 run ids (?ids=a,b)")
-            if len(ids) > 6:
-                raise ValueError("compare supports at most 6 runs")
-            self._send_json(store.compare_runs(ids))
-            return
+    @app.get("/api/compare")
+    def api_compare(ids: str = Query(..., description="Comma-separated 2..6 run ids")) -> dict[str, Any]:
+        id_list = [x.strip() for x in ids.split(",") if x.strip()]
+        if len(id_list) < 2:
+            raise HTTPException(status_code=400, detail="compare requires at least 2 run ids")
+        if len(id_list) > 6:
+            raise HTTPException(status_code=400, detail="compare supports at most 6 runs")
+        try:
+            return store.compare_runs(id_list)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-        # /api/runs/<run_id>[/<subresource>]
-        if path.startswith("/api/runs/"):
-            rest = path[len("/api/runs/"):].strip("/")
-            parts = rest.split("/")
-            if not parts or not parts[0]:
-                raise ValueError("missing run_id")
+    # Subresources must be declared before the catch-all {run_id:path} route
+    @app.get("/api/runs/{run_id:path}/daily")
+    def api_run_daily(run_id: str) -> dict[str, Any]:
+        bundle = _load_bundle(run_id)
+        return {
+            "run_id": bundle["meta"]["run_id"],
+            "initial_capital": bundle["kpis"]["initial_capital"],
+            "daily": bundle["daily"],
+            "rolls": bundle["rolls"],
+        }
 
-            # Support subresources: daily, trades, orders, bars
-            sub = None
-            if len(parts) >= 2 and parts[-1] in ("daily", "trades", "orders", "bars"):
-                sub = parts[-1]
-                run_id = "/".join(parts[:-1])
+    @app.get("/api/runs/{run_id:path}/trades")
+    def api_run_trades(
+        run_id: str,
+        contract: str | None = None,
+        roll_only: bool = False,
+    ) -> dict[str, Any]:
+        bundle = _load_bundle(run_id)
+        trades = bundle["trades"]
+        if contract:
+            trades = [t for t in trades if t["contract"] == contract]
+        if roll_only:
+            trades = [t for t in trades if t["is_roll"]]
+        return {
+            "run_id": bundle["meta"]["run_id"],
+            "audit": bundle["audit"],
+            "trades": trades,
+            "total": len(trades),
+        }
+
+    @app.get("/api/runs/{run_id:path}/orders")
+    def api_run_orders(
+        run_id: str,
+        status: str | None = None,
+        non_filled: bool = False,
+    ) -> dict[str, Any]:
+        bundle = _load_bundle(run_id)
+        orders = bundle["orders"]
+        if status:
+            orders = [o for o in orders if o["status"] == status]
+        if non_filled:
+            orders = [o for o in orders if o["status"] != "filled"]
+        return {
+            "run_id": bundle["meta"]["run_id"],
+            "stats": bundle["order_stats"],
+            "orders": orders,
+            "total": len(orders),
+        }
+
+    @app.get("/api/runs/{run_id:path}/bars")
+    def api_run_bars(
+        run_id: str,
+        contract: str = "",
+        period: str = Query("15m", pattern=VALID_PERIOD_RE.pattern),
+        from_day: str | None = Query(None, alias="from"),
+        to_day: str | None = Query(None, alias="to"),
+        warmup_days: int | None = Query(None, ge=0, le=30),
+    ) -> dict[str, Any]:
+        if not luajit:
+            raise HTTPException(status_code=500, detail="luajit not found on PATH; cannot synthesize bars")
+        if not store.data_dir or not store.data_dir.is_dir():
+            raise HTTPException(
+                status_code=404,
+                detail=f"tick data_dir not found: {store.data_dir} (set --data-dir or ~/.yabt.luajit/config.lua)",
+            )
+
+        bundle = _load_bundle(run_id)
+        sym = contract.strip()
+        if not sym:
+            if bundle["segments"]:
+                sym = bundle["segments"][0]["contract"]
             else:
-                run_id = "/".join(parts)
+                raise HTTPException(status_code=400, detail="missing contract parameter")
+        if not VALID_CONTRACT_RE.match(sym):
+            raise HTTPException(status_code=400, detail=f"invalid contract: {sym}")
 
-            bundle = store.load_run_bundle(run_id)
+        seg = next((s for s in bundle["segments"] if s["contract"] == sym), None)
+        eff_from = from_day or (seg["first_day"] if seg else bundle["manifest"].get("from_day"))
+        eff_to = to_day or (seg["last_day"] if seg else bundle["manifest"].get("to_day"))
+        eff_warmup = (
+            warmup_days
+            if warmup_days is not None
+            else min(int(bundle["manifest"].get("warmup_days_req") or 3), 10)
+        )
 
-            if sub is None:
-                self._send_json({
-                    "meta": bundle["meta"],
-                    "run_dir": bundle["run_dir"],
-                    "manifest": bundle["manifest"],
-                    "kpis": bundle["kpis"],
-                    "audit": bundle["audit"],
-                    "rolls": bundle["rolls"],
-                    "segments": bundle["segments"],
-                    "monthly": bundle["monthly"],
-                    "order_stats": bundle["order_stats"],
-                })
-                return
+        cache_key = (str(store.data_dir), sym, period, eff_from, eff_to, eff_warmup)
+        bar_payload = bar_cache.get(cache_key)
+        if bar_payload is None:
+            try:
+                bar_payload = export_contract_bars(
+                    store.data_dir, sym, period, eff_from, eff_to, eff_warmup, luajit
+                )
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+            bar_cache.put(cache_key, bar_payload)
 
-            if sub == "daily":
-                self._send_json({
-                    "run_id": bundle["meta"]["run_id"],
-                    "initial_capital": bundle["kpis"]["initial_capital"],
-                    "daily": bundle["daily"],
-                    "rolls": bundle["rolls"],
-                })
-                return
+        contract_trades = [t for t in bundle["trades"] if t["contract"] == sym]
+        markers = snap_trades_to_bars(bar_payload.get("bars") or [], contract_trades)
+        return {
+            "run_id": bundle["meta"]["run_id"],
+            "contract": sym,
+            "period": period,
+            "from_day": eff_from,
+            "to_day": eff_to,
+            "warmup_days": eff_warmup,
+            "bars": bar_payload.get("bars") or [],
+            "markers": markers,
+        }
 
-            if sub == "trades":
-                contract_f = qs.get("contract", [None])[0]
-                roll_only = qs.get("roll_only", ["0"])[0] in ("1", "true")
-                trades = bundle["trades"]
-                if contract_f:
-                    trades = [t for t in trades if t["contract"] == contract_f]
-                if roll_only:
-                    trades = [t for t in trades if t["is_roll"]]
-                self._send_json({
-                    "run_id": bundle["meta"]["run_id"],
-                    "audit": bundle["audit"],
-                    "trades": trades,
-                    "total": len(trades),
-                })
-                return
+    @app.get("/api/runs/{run_id:path}")
+    def api_run_detail(run_id: str) -> dict[str, Any]:
+        bundle = _load_bundle(run_id)
+        return {
+            "meta": bundle["meta"],
+            "run_dir": bundle["run_dir"],
+            "manifest": bundle["manifest"],
+            "kpis": bundle["kpis"],
+            "audit": bundle["audit"],
+            "rolls": bundle["rolls"],
+            "segments": bundle["segments"],
+            "monthly": bundle["monthly"],
+            "order_stats": bundle["order_stats"],
+        }
 
-            if sub == "orders":
-                status_f = qs.get("status", [None])[0]
-                non_filled = qs.get("non_filled", ["0"])[0] in ("1", "true")
-                orders = bundle["orders"]
-                if status_f:
-                    orders = [o for o in orders if o["status"] == status_f]
-                if non_filled:
-                    orders = [o for o in orders if o["status"] != "filled"]
-                self._send_json({
-                    "run_id": bundle["meta"]["run_id"],
-                    "stats": bundle["order_stats"],
-                    "orders": orders,
-                    "total": len(orders),
-                })
-                return
-
-            if sub == "bars":
-                if not self.server.luajit_bin:
-                    raise RuntimeError("luajit not found on PATH; cannot synthesize bars")
-                if not store.data_dir or not store.data_dir.is_dir():
-                    raise FileNotFoundError(
-                        f"tick data_dir not found: {store.data_dir} (set --data-dir or ~/.yabt.luajit/config.lua)"
-                    )
-                contract = qs.get("contract", [""])[0].strip()
-                if not contract:
-                    if bundle["segments"]:
-                        contract = bundle["segments"][0]["contract"]
-                    else:
-                        raise ValueError("missing contract parameter")
-                period = qs.get("period", ["15m"])[0].strip()
-
-                # Determine date span for this contract segment (default: segment's active window)
-                seg = next((s for s in bundle["segments"] if s["contract"] == contract), None)
-                from_day = qs.get("from", [None])[0] or (seg["first_day"] if seg else bundle["manifest"].get("from_day"))
-                to_day = qs.get("to", [None])[0] or (seg["last_day"] if seg else bundle["manifest"].get("to_day"))
-                default_warmup = min(int(bundle["manifest"].get("warmup_days_req") or 3), 10)
-                warmup_days = int(qs.get("warmup_days", [str(default_warmup)])[0])
-
-                cache_key = (str(store.data_dir), contract, period, from_day, to_day, warmup_days)
-                bar_payload = self.server.bar_cache.get(cache_key)
-                if bar_payload is None:
-                    bar_payload = export_contract_bars(
-                        store.data_dir,
-                        contract,
-                        period,
-                        from_day,
-                        to_day,
-                        warmup_days,
-                        self.server.luajit_bin,
-                    )
-                    self.server.bar_cache.put(cache_key, bar_payload)
-
-                contract_trades = [t for t in bundle["trades"] if t["contract"] == contract]
-                markers = snap_trades_to_bars(bar_payload.get("bars") or [], contract_trades)
-                self._send_json({
-                    "run_id": bundle["meta"]["run_id"],
-                    "contract": contract,
-                    "period": period,
-                    "from_day": from_day,
-                    "to_day": to_day,
-                    "warmup_days": warmup_days,
-                    "bars": bar_payload.get("bars") or [],
-                    "markers": markers,
-                })
-                return
-
-        self._send_error_json(HTTPStatus.NOT_FOUND, "unknown api endpoint")
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    return app
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -400,17 +333,12 @@ def main() -> None:
     data_dir = args.data_dir or gcfg["data_dir"]
 
     store = RunsStore(runs_dir=runs_dir, data_dir=data_dir)
-    server = YabtWebServer((args.host, args.port), store=store)
+    app = create_app(store=store)
 
     print(f"yabt WebUI listening at http://{args.host}:{args.port} (local: http://127.0.0.1:{args.port})", flush=True)
     print(f"  runs_dir : {store.runs_dir}", flush=True)
     print(f"  data_dir : {store.data_dir} ({'OK' if store.data_dir and store.data_dir.is_dir() else 'missing'})", flush=True)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nshutting down yabt WebUI")
-    finally:
-        server.server_close()
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 
 
 if __name__ == "__main__":

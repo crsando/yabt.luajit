@@ -6,13 +6,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import tempfile
-import threading
 import unittest
-from urllib.error import HTTPError
-from urllib.request import urlopen
+
+from fastapi.testclient import TestClient
 
 from webui.data import RunsStore, load_global_config
-from webui.server import YabtWebServer, snap_trades_to_bars
+from webui.server import create_app, snap_trades_to_bars
 
 
 def _write_sample_run(
@@ -199,43 +198,35 @@ class WebUITest(unittest.TestCase):
 
     def test_http_endpoints(self) -> None:
         store = RunsStore(self.runs_dir)
-        srv = YabtWebServer(("127.0.0.1", 0), store=store)
-        port = srv.server_address[1]
-        th = threading.Thread(target=srv.serve_forever, daemon=True)
-        th.start()
-        try:
-            base = f"http://127.0.0.1:{port}"
-            with urlopen(f"{base}/") as r:
-                self.assertEqual(r.status, 200)
-                self.assertIn("yabt", r.read().decode("utf-8"))
+        client = TestClient(create_app(store=store))
 
-            with urlopen(f"{base}/static/vendor/lightweight-charts.standalone.production.js") as r:
-                self.assertEqual(r.status, 200)
-                self.assertGreater(len(r.read()), 10000)
+        r = client.get("/")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("yabt", r.text)
 
-            with urlopen(f"{base}/api/runs") as r:
-                runs = json.loads(r.read().decode("utf-8"))
-                self.assertEqual(runs["total"], 2)
+        r = client.get("/static/vendor/lightweight-charts.standalone.production.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertGreater(len(r.content), 10000)
 
-            with urlopen(f"{base}/api/runs/latest") as r:
-                detail = json.loads(r.read().decode("utf-8"))
-                self.assertEqual(detail["audit"]["status"], "OK")
+        r = client.get("/api/runs")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["total"], 2)
 
-            with urlopen(f"{base}/api/runs/latest/orders?non_filled=1") as r:
-                orders = json.loads(r.read().decode("utf-8"))
-                self.assertEqual(orders["total"], 1)
+        r = client.get("/api/runs/latest")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["audit"]["status"], "OK")
 
-            ids = f"{self.e1['run_id']},{self.e2['run_id']}"
-            with urlopen(f"{base}/api/compare?ids={ids}") as r:
-                cmp = json.loads(r.read().decode("utf-8"))
-                self.assertEqual(len(cmp["runs"]), 2)
+        r = client.get("/api/runs/latest/orders?non_filled=1")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["total"], 1)
 
-            with self.assertRaises(HTTPError) as ctx:
-                urlopen(f"{base}/api/runs/..%2Fetc%2Fpasswd")
-            self.assertEqual(ctx.exception.code, 404)
-        finally:
-            srv.shutdown()
-            srv.server_close()
+        ids = f"{self.e1['run_id']},{self.e2['run_id']}"
+        r = client.get(f"/api/compare?ids={ids}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.json()["runs"]), 2)
+
+        r = client.get("/api/runs/..%2Fetc%2Fpasswd")
+        self.assertEqual(r.status_code, 404)
 
 
 if __name__ == "__main__":

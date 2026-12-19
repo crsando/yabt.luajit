@@ -71,7 +71,7 @@
   async function apiGet(url) {
     const resp = await fetch(url);
     const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    if (!resp.ok) throw new Error(data.detail || data.error || `HTTP ${resp.status}`);
     return data;
   }
 

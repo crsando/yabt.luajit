@@ -197,7 +197,7 @@ lua/yabt/
 examples/           可运行的单文件双均线示例（dual_ma.lua）、多周期 EMA 策略与 Bot
 tests/              离线单元测试与端到端回归测试
 tools/              Parquet → .ybt 导出工具、通用 CLI 回测入口（run.lua）与 L1 统计脚本
-webui/              零依赖本地只读 WebUI（净值/回撤、多运行对比、独立账本审计与按合约分段 K 线复盘）
+webui/              基于 FastAPI + Uvicorn 的只读 WebUI（`uv run yabt-webui`：净值/回撤、多运行对比、独立账本审计与按合约分段 K 线复盘）
 bench/              回放与 actor 压测脚本
 ```
 
