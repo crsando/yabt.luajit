@@ -75,7 +75,7 @@ local mybot = sibyl.new_bot {
 
 local res = yabt.run({
     bot             = mybot,
-    data_dir        = ".cache/ticks",
+    -- data_dir 与 out_dir 可省略：默认走 ~/.yabt.luajit/config.lua 或 ~/data/yabt/{ticks,runs}
     from            = "2025-09-12",
     to              = "2025-09-30",
     initial_capital = 1000000,
@@ -89,11 +89,25 @@ local res = yabt.run({
     fees = {                         -- 必须显式配置，缺失品种直接报错；零费率写 { rate = 0 }
         IM = { rate = 0.000023 },
     },
-    out_dir = ".cache/demo_run",     -- 可选；支持 ~/ 展开，不传则纯内存运行
 })
 
 yabt.print_summary(res)              -- 打印摘要与成交表（opts: { max_trades = 20, title = ... }）
 ```
+
+## 全局默认配置（`~/.yabt.luajit/config.lua`）
+
+安装后，`yabt` 支持可选的用户级配置文件 `~/.yabt.luajit/config.lua`（纯 Lua 表，不进 git，与 `~/.ctp.luajit/accounts.lua` 风格一致）。文件不存在时直接走内置默认值：
+
+```lua
+-- ~/.yabt.luajit/config.lua（可选）
+return {
+    data_dir = "~/data/yabt/ticks", -- 默认行情目录（递归扫描 *.ybt）
+    runs_dir = "~/data/yabt/runs",  -- 默认回测结果根目录
+    save     = true,                -- 未传 out_dir 时是否自动落盘
+}
+```
+
+优先级：`cfg` 显式传参 > `~/.yabt.luajit/config.lua` > 内置默认。若想纯内存运行（如参数扫描、单测）不落盘，传 `save = false` 或 `out_dir = false`。
 
 ## 快速开始
 
@@ -118,15 +132,14 @@ luajit examples/run_demo.lua
 如需命令行灵活切换 Bot/策略、日期、数据目录（`data_dir` 与 `out_dir` 均支持 `~/` 自动展开）和参数，使用通用入口 [tools/run.lua](tools/run.lua)（`luajit tools/run.lua --help` 查看全部参数）：
 
 ```bash
-# 跑 Bot 蓝图（2025 全年示例）
+# 跑 Bot 蓝图（自动读取默认数据源并归档到默认 runs_dir）
 luajit tools/run.lua --bot examples.bots.im_demo_bot \
-    --data '~/data/yabt/ticks/CFFEX' --from 2025-01-02 --to 2025-12-31 \
-    --fee IM=0.000023 --out .cache/demo_2025
+    --from 2025-01-02 --to 2025-12-31 --fee IM=0.000023
 
-# 跑单策略并覆写参数（零滑点零费率对照核对）
+# 跑单策略并覆写参数（纯内存不落盘 + 零滑点零费率对照核对）
 luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
     --param symbol=IM2509 --param fast=5 --param slow=20 \
-    --data .cache/ticks --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0
+    --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0 --no-save
 ```
 
 ## 返回值与落盘产物
@@ -140,17 +153,24 @@ luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
 | `res.trades` | 全量成交记录数组（`trading_day`、`trade_id`、`order_id`、`contract`、`side`、`qty`、`price`、`fee`、`realized_pnl`、`signal_ts`、`arrive_ts`、`ts_fill`、`book_bid`、`book_ask`） |
 | `res.daily` | 日频账户快照数组（`trading_day`、`equity`、`daily_pnl`、`realized_pnl`、`unrealized_pnl`、`day_fees`、`total_fees`、`day_trades`、`open_contracts`、`valuation_status`） |
 | `res.meta` | 本次运行元数据（策略/执行器生效参数、滑点延迟、费率、加载文件清单） |
-| `res.elapsed_s` / `res.out_dir` | 仅内存：运行耗时（秒，不写入 `manifest.json`）与展开后的落盘目录路径 |
+| `res.data_dir` / `res.elapsed_s` | 仅内存：实际解析的数据目录与运行耗时（秒，不写入 `manifest.json`） |
+| `res.out_dir` / `res.run_id` / `res.latest_path` | 仅内存：落盘目录；自动归档模式下同时返回 `run_id` 与 `latest` 软链路径 |
 
-传入 `out_dir` 后，产物目录包含 4 个确定性文件（同输入连跑两次逐字节一致）：
+默认自动落盘模式（未传 `out_dir` 且 `save ~= false`）的目录结构：
 
 ```text
-.cache/demo_run/
-  manifest.json    双仓库版本及未提交指纹、数据指纹、策略/执行器生效参数、费用、滑点、暖机与汇总结果
-  orders.csv       每笔委托（含未成交、撤单、封板原因与信号/到达/成交时间）
-  trades.csv       每笔成交（成交价、手续费、已实现盈亏、当时盘口）
-  daily.csv        每日权益、盈亏、手续费、持仓合约数与估值状态
+~/data/yabt/runs/
+  index.jsonl                                    # 每次自动运行追加一行紧凑 JSON 试验台账
+  latest -> 2026-12-19/212503-dual_ma-a1b2c3d4   # 软链指向最近一次自动运行
+  2026-12-19/
+    212503-dual_ma-a1b2c3d4/                     # HHMMSS-<bot名>-<8位清单短哈希>（同秒自动加 -2 避撞）
+      manifest.json    双仓库版本及未提交指纹、数据指纹、策略/执行器生效参数、费用、滑点、暖机与汇总结果
+      orders.csv       每笔委托（含未成交、撤单、封板原因与信号/到达/成交时间）
+      trades.csv       每笔成交（成交价、手续费、已实现盈亏、当时盘口）
+      daily.csv        每日权益、盈亏、手续费、持仓合约数与估值状态
 ```
+
+墙钟时间仅用于目录名与 `index.jsonl`，不渗入 4 份产物文件，因此同配置连跑两次产生的 4 份核心文件依然逐字节一致。显式传 `out_dir = "path"` 时直接写入指定目录，不改写 `latest` 与 `index.jsonl`；传 `save = false` 或 `out_dir = false` 则纯内存运行。
 
 ## 成交与时间语义
 
@@ -165,6 +185,7 @@ luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
 
 ```text
 lua/yabt/
+  config.lua        全局默认配置加载（~/.yabt.luajit/config.lua 与内置默认 ~/data/yabt/{ticks,runs}）
   tickfile.lua      mmap 零拷贝读取 .ybt（复用 sibyl_tick_t 64B）
   feed.lua          多日多合约 k 路归并、暖机切片、连续竞价收盘 OI/成交量候选提取
   clock.lua         单调虚拟时钟 + 确定性最小堆（order_cancel / order_event / bar_flush / timer）

@@ -38,11 +38,9 @@ sample:
 	tools/export_ticks.py --month $(SAMPLE_MONTH) --out $(CACHE)
 
 demo:
-	@test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
 	$(LUAJIT) examples/run_demo.lua
 
 dual-ma:
-	@test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
 	$(LUAJIT) examples/dual_ma.lua
 
 bench: bench-replay bench-actor

@@ -6,6 +6,7 @@
 --   local MyBot = require "bots.im_portfolio"
 --   local res   = yabt.run({ bot = MyBot, data_dir = ..., from = "2025-09-01", to = "2025-09-30" })
 --
+local config    = require "yabt.config"
 local tickfile  = require "yabt.tickfile"
 local feed      = require "yabt.feed"
 local clock     = require "yabt.clock"
@@ -19,6 +20,7 @@ return {
     run            = runner.run,
     format_summary = runner.format_summary,
     print_summary  = runner.print_summary,
+    config         = config,
     tickfile       = tickfile,
     feed           = feed,
     clock          = clock,

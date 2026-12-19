@@ -6,11 +6,15 @@
 --   manifest.json / orders.csv / trades.csv / daily.csv
 -- 全部日期落盘为 "YYYY-MM-DD"，时间戳为北京时间 "YYYY-MM-DD HH:MM:SS.mmm"。
 --
-local bit    = require "bit"
-local sibyl  = require "sibyl"
-local time   = sibyl.time
-local feed   = require "yabt.feed"
-local engine = require "yabt.engine"
+local bit        = require "bit"
+local ffi        = require "ffi"
+local sibyl      = require "sibyl"
+local time       = sibyl.time
+local config_mod = require "yabt.config"
+local feed       = require "yabt.feed"
+local engine     = require "yabt.engine"
+
+pcall(ffi.cdef, "int access(const char *path, int mode);")
 
 local bxor  = bit.bxor
 local band  = bit.band
@@ -92,15 +96,22 @@ local function encode_json(val, indent, depth)
     elseif tv == "string" then
         return json_str(val)
     elseif tv == "table" then
-        local pad = string.rep(indent, depth)
-        local inner = string.rep(indent, depth + 1)
         if is_array(val) then
             if #val == 0 then return "[]" end
             local parts = {}
-            for i = 1, #val do
-                parts[i] = inner .. encode_json(val[i], indent, depth + 1)
+            if indent then
+                local pad = string.rep(indent, depth)
+                local inner = string.rep(indent, depth + 1)
+                for i = 1, #val do
+                    parts[i] = inner .. encode_json(val[i], indent, depth + 1)
+                end
+                return "[\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "]"
+            else
+                for i = 1, #val do
+                    parts[i] = encode_json(val[i], nil, depth + 1)
+                end
+                return "[" .. table.concat(parts, ",") .. "]"
             end
-            return "[\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "]"
         else
             local keys = {}
             for k in pairs(val) do
@@ -111,11 +122,21 @@ local function encode_json(val, indent, depth)
             if #keys == 0 then return "{}" end
             table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
             local parts = {}
-            for i = 1, #keys do
-                local k = keys[i]
-                parts[i] = inner .. json_str(tostring(k)) .. ": " .. encode_json(val[k], indent, depth + 1)
+            if indent then
+                local pad = string.rep(indent, depth)
+                local inner = string.rep(indent, depth + 1)
+                for i = 1, #keys do
+                    local k = keys[i]
+                    parts[i] = inner .. json_str(tostring(k)) .. ": " .. encode_json(val[k], indent, depth + 1)
+                end
+                return "{\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "}"
+            else
+                for i = 1, #keys do
+                    local k = keys[i]
+                    parts[i] = json_str(tostring(k)) .. ":" .. encode_json(val[k], nil, depth + 1)
+                end
+                return "{" .. table.concat(parts, ",") .. "}"
             end
-            return "{\n" .. table.concat(parts, ",\n") .. "\n" .. pad .. "}"
         end
     else
         return json_str(tostring(val))
@@ -182,7 +203,47 @@ local function write_file(path, content)
     f:close()
 end
 
-local function write_manifest(out_dir, cfg, res)
+local function append_file(path, content)
+    local f, err = io.open(path, "a")
+    if not f then
+        error("yabt.runner: failed to append " .. path .. ": " .. tostring(err), 3)
+    end
+    f:write(content)
+    f:close()
+end
+
+local function path_exists(path)
+    return ffi.C.access(path, 0) == 0
+end
+
+local function sanitize_name(s)
+    local cleaned = tostring(s or "bot"):gsub("[^%w_%-]", "_")
+    cleaned = cleaned:gsub("_+", "_"):gsub("^_+", ""):gsub("_+$", "")
+    return cleaned ~= "" and cleaned or "bot"
+end
+
+local function update_latest_symlink(runs_dir, rel_path)
+    local esc_rel = rel_path:gsub('"', '\\"')
+    local esc_lnk = (runs_dir .. "/latest"):gsub('"', '\\"')
+    os.execute('ln -sfn "' .. esc_rel .. '" "' .. esc_lnk .. '"')
+end
+
+local function allocate_run_dir(runs_dir, bot_id, short_hash)
+    local now_day = os.date("%Y-%m-%d")
+    local now_hms = os.date("%H%M%S")
+    local base_name = string.format("%s-%s-%s", now_hms, sanitize_name(bot_id), short_hash)
+    local rel_path = now_day .. "/" .. base_name
+    local full_path = runs_dir .. "/" .. rel_path
+    local seq = 1
+    while path_exists(full_path) do
+        seq = seq + 1
+        rel_path = string.format("%s/%s-%d", now_day, base_name, seq)
+        full_path = runs_dir .. "/" .. rel_path
+    end
+    return full_path, rel_path, rel_path:gsub("/", "-")
+end
+
+local function build_manifest(cfg, res)
     local s    = res.summary
     local meta = res.meta or {}
     local exec = meta.execution or cfg.execution or {}
@@ -260,7 +321,7 @@ local function write_manifest(out_dir, cfg, res)
         },
     }
 
-    write_file(out_dir .. "/manifest.json", encode_json(manifest, "  ", 0) .. "\n")
+    return manifest, encode_json(manifest, "  ", 0) .. "\n"
 end
 
 local function write_orders(out_dir, orders)
@@ -376,8 +437,14 @@ function M.format_summary(res, opts)
         end
         lines[#lines + 1] = "Skipped days    : " .. table.concat(parts, ", ")
     end
+    if res.data_dir then
+        lines[#lines + 1] = "Data source     : " .. res.data_dir
+    end
     if res.out_dir then
         lines[#lines + 1] = "Artifacts       : " .. res.out_dir .. "/{manifest.json,orders.csv,trades.csv,daily.csv}"
+        if res.latest_path then
+            lines[#lines + 1] = "Latest link     : " .. res.latest_path
+        end
     end
 
     local trades = res.trades or {}
@@ -403,19 +470,79 @@ function M.print_summary(res, opts)
     print(M.format_summary(res, opts))
 end
 
+local function append_run_index(runs_dir, run_id, rel_path, manifest)
+    local entry = {
+        run_at           = os.date("%Y-%m-%d %H:%M:%S"),
+        run_id           = run_id,
+        rel_path         = rel_path,
+        bot_id           = manifest.bot_id,
+        symbols          = manifest.symbols,
+        from_day         = manifest.from_day,
+        to_day           = manifest.to_day,
+        trading_days     = manifest.trading_days,
+        initial_capital  = manifest.initial_capital,
+        final_equity     = manifest.final_equity,
+        net_pnl          = manifest.net_pnl,
+        realized_pnl     = manifest.realized_pnl,
+        unrealized_pnl   = manifest.unrealized_pnl,
+        total_fees       = manifest.total_fees,
+        total_orders     = manifest.total_orders,
+        total_trades     = manifest.total_trades,
+        valuation_status = manifest.valuation_status,
+        data_fingerprint = manifest.data and manifest.data.fingerprint or nil,
+        yabt_rev         = manifest.repos and manifest.repos.yabt and manifest.repos.yabt.rev or nil,
+        sibyl_rev        = manifest.repos and manifest.repos.sibyl and manifest.repos.sibyl.rev or nil,
+    }
+    append_file(runs_dir .. "/index.jsonl", encode_json(entry, nil, 0) .. "\n")
+end
+
 function M.run(cfg)
-    local t0  = os.clock()
-    local res = engine.run(cfg)
+    local t0   = os.clock()
+    local res  = engine.run(cfg)
     res.elapsed_s = os.clock() - t0
-    if cfg.out_dir then
-        local out_dir = feed.expand_path(cfg.out_dir)
-        ensure_dir(out_dir)
-        write_manifest(out_dir, cfg, res)
-        write_orders(out_dir, res.orders)
-        write_trades(out_dir, res.trades)
-        write_daily(out_dir, res.daily)
-        res.out_dir = out_dir
+
+    local out_dir = cfg.out_dir
+    local auto_mode = false
+    local runs_dir = nil
+
+    if out_dir == false or cfg.save == false then
+        return res
+    elseif type(out_dir) == "string" then
+        out_dir = feed.expand_path(out_dir)
+    elseif out_dir == nil then
+        local gcfg = config_mod.load()
+        local should_save = (cfg.save == true) or (cfg.save == nil and gcfg.save == true)
+        if not should_save then
+            return res
+        end
+        auto_mode = true
+        runs_dir = feed.expand_path(cfg.runs_dir or gcfg.runs_dir)
+    else
+        error("yabt.runner: cfg.out_dir must be string, false, or nil", 2)
     end
+
+    local manifest, manifest_json = build_manifest(cfg, res)
+    local rel_path, run_id
+    if auto_mode then
+        local short_hash = fnv_hex64(manifest_json):sub(1, 8)
+        out_dir, rel_path, run_id = allocate_run_dir(runs_dir, manifest.bot_id, short_hash)
+    end
+
+    ensure_dir(out_dir)
+    write_file(out_dir .. "/manifest.json", manifest_json)
+    write_orders(out_dir, res.orders)
+    write_trades(out_dir, res.trades)
+    write_daily(out_dir, res.daily)
+    res.out_dir = out_dir
+
+    if auto_mode then
+        update_latest_symlink(runs_dir, rel_path)
+        append_run_index(runs_dir, run_id, rel_path, manifest)
+        res.run_id      = run_id
+        res.runs_dir    = runs_dir
+        res.latest_path = runs_dir .. "/latest"
+    end
+
     return res
 end
 

@@ -12,6 +12,7 @@
 local sibyl       = require "sibyl"
 local time        = sibyl.time
 local instruments = sibyl.instruments
+local config_mod  = require "yabt.config"
 local feed        = require "yabt.feed"
 local clock_mod   = require "yabt.clock"
 local broker_mod  = require "yabt.sim.broker"
@@ -73,9 +74,18 @@ function M.run(cfg)
         bot:start()
     end
 
-    local all_days = feed.scan_dir(cfg.data_dir)
+    local data_source = cfg.data_dir
+    if data_source == nil then
+        data_source = config_mod.load().data_dir
+    end
+    local resolved_data_dir = type(data_source) == "string" and feed.expand_path(data_source) or nil
+
+    local all_days = feed.scan_dir(data_source)
     if #all_days == 0 then
-        error("yabt.engine: no .ybt files found in data_dir", 2)
+        local hint = resolved_data_dir
+            and string.format("'%s' (set cfg.data_dir or %s)", resolved_data_dir, config_mod.CONFIG_PATH)
+            or "data_dir"
+        error("yabt.engine: no .ybt files found in " .. hint, 2)
     end
 
     local ref_day = cfg.from and time.parse_day(cfg.from) or all_days[1].day
@@ -519,10 +529,11 @@ function M.run(cfg)
             total_orders     = #orders,
             total_trades     = #trades,
         },
-        meta   = meta,
-        orders = orders,
-        trades = trades,
-        daily  = daily,
+        meta     = meta,
+        data_dir = resolved_data_dir,
+        orders   = orders,
+        trades   = trades,
+        daily    = daily,
     }
 end
 

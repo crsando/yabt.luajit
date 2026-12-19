@@ -6,11 +6,11 @@
 --
 -- 示例：
 --   luajit tools/run.lua --bot examples.bots.im_demo_bot \
---       --data ~/data/yabt/ticks/CFFEX --from 2025-09-12 --to 2025-09-30 --fee IM=0.000023
+--       --from 2025-09-12 --to 2025-09-30 --fee IM=0.000023
 --
 --   luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
 --       --param symbol=IM2509 --param fast=5 --param slow=20 \
---       --data .cache/ticks --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0
+--       --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0 --no-save
 --
 local argparse = require "argparse"
 local sibyl    = require "sibyl"
@@ -70,10 +70,12 @@ local parser = argparse("yabt-run", "Run a sibyl Bot or Strategy backtest on yab
 
 parser:option("--bot", "Bot module name or .lua file path (e.g. examples.bots.im_demo_bot)")
 parser:option("--strategy", "Strategy module name or .lua file path (wrapped with default simple_executor)")
-parser:option("-d --data", "Tick .ybt data directory (supports ~/ expansion)", ".cache/ticks")
+parser:option("-d --data", "Tick .ybt data directory (default: ~/.yabt.luajit/config.lua or ~/data/yabt/ticks)")
 parser:option("--from", "Start trading day (YYYY-MM-DD or YYYYMMDD)")
 parser:option("--to", "End trading day (YYYY-MM-DD or YYYYMMDD)")
-parser:option("-o --out", "Output directory for manifest.json and CSV artifacts")
+parser:option("-o --out", "Explicit output directory (overrides automatic runs_dir allocation)")
+parser:option("--runs-dir", "Override default runs root directory (default: ~/data/yabt/runs)")
+parser:flag("--no-save", "Run in memory only without writing artifacts or index.jsonl")
 
 parser:option("--capital", "Initial capital", "1000000"):convert(tonumber)
 parser:option("--latency", "Order entry latency in ms (must be > 0)", "500"):convert(tonumber)
@@ -112,6 +114,11 @@ else
     }
 end
 
+local save_opt = nil
+if args.no_save then
+    save_opt = false
+end
+
 local res = yabt.run {
     bot             = bot,
     data_dir        = args.data,
@@ -128,6 +135,8 @@ local res = yabt.run {
     },
     fees            = parse_fees(args.fee),
     out_dir         = args.out,
+    runs_dir        = args.runs_dir,
+    save            = save_opt,
 }
 
 yabt.print_summary(res, { max_trades = args.max_trades })

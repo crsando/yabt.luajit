@@ -14,6 +14,9 @@ local T      = sibyl.time
 local yabt   = require "yabt"
 local helper = require "ybt_helper"
 
+-- 离线单测隔离真实宿主配置，避免污染用户的 ~/.yabt.luajit/config.lua 与 ~/data/yabt/runs
+yabt.config.set_override({ save = false })
+
 local passed = 0
 
 local function eq(a, b, msg)
@@ -1227,6 +1230,143 @@ test("format_summary renders equity, PnL, and trades table", function()
 
     local brief = yabt.format_summary(res, { max_trades = 0 })
     assert(not brief:find("Trades (showing", 1, true), "max_trades=0 must hide trade table")
+
+    helper.rmrf(dir)
+end)
+
+-- 15. 全局配置加载与默认数据源解析
+test("config.load merges user config, falls back to defaults, and validates errors", function()
+    local dir = helper.mkdtemp("cfg")
+
+    -- 不存在的配置文件回退内置默认
+    local def = yabt.config.load(dir .. "/nonexistent.lua")
+    eq(def.data_dir, "~/data/yabt/ticks")
+    eq(def.runs_dir, "~/data/yabt/runs")
+    eq(def.save, true)
+    eq(def.config_path, nil)
+
+    -- 合法配置文件覆盖指定项，未写项继承默认
+    local ok_path = dir .. "/config.lua"
+    local f = assert(io.open(ok_path, "w"))
+    f:write('return { data_dir = "' .. dir .. '/ticks", save = false }\n')
+    f:close()
+    local loaded = yabt.config.load(ok_path)
+    eq(loaded.data_dir, dir .. "/ticks")
+    eq(loaded.runs_dir, "~/data/yabt/runs")
+    eq(loaded.save, false)
+    eq(loaded.config_path, ok_path)
+
+    -- 返回非 table 报错
+    local bad_path = dir .. "/bad.lua"
+    local bf = assert(io.open(bad_path, "w"))
+    bf:write('return 123\n')
+    bf:close()
+    raises(function()
+        yabt.config.load(bad_path)
+    end, "must return a table")
+
+    -- 缺省 data_dir 走全局配置且无数据时给出明确路径提示
+    yabt.config.set_override({ data_dir = dir .. "/empty_ticks", save = false })
+    local strat = sibyl.new_strategy { name = "cfg_s" }
+    function strat:on_start(ctx)
+        self.inst = ctx:subscribe("IM2509")
+        ctx:bars(self.inst, "1m")
+    end
+    raises(function()
+        yabt.run {
+            bot  = sibyl.new_bot { strategy = strat },
+            fees = { IM = { rate = 0 } },
+        }
+    end, "empty_ticks")
+    yabt.config.set_override({ save = false })
+
+    helper.rmrf(dir)
+end)
+
+-- 16. 默认 runs_dir 自动落盘、latest 软链、index.jsonl 试验台账与确定性
+test("default runs_dir auto-save writes deterministic artifacts, latest symlink, and index.jsonl", function()
+    local day = 20250902
+    local dir = helper.mkdtemp("autosave")
+    local ticks_dir = dir .. "/ticks"
+    local runs_dir  = dir .. "/runs"
+    assert(os.execute('mkdir -p "' .. ticks_dir .. '"') == 0)
+
+    helper.write_ybt(ticks_dir .. "/20250902.ybt", day, {
+        { name = "IM2509", ticks = {
+            make_tick(day, "09:30:30.000", 6200, { volume = 10 }),
+            make_tick(day, "09:31:00.000", 6205, { volume = 20 }),
+            make_tick(day, "09:31:00.500", 6205, { bid = 6204.8, ask = 6205.2, volume = 25 }),
+        } },
+    })
+
+    local function make_bot()
+        local strat = sibyl.new_strategy { name = "auto_s" }
+        function strat:on_start(ctx)
+            self.inst = ctx:subscribe("IM2509")
+            ctx:bars(self.inst, "1m")
+        end
+        function strat:on_bar(ctx, inst)
+            ctx:set_target(inst, 1)
+        end
+        return sibyl.new_bot { name = "auto_bot", strategy = strat }
+    end
+
+    -- 16a. 连续两次自动落盘：目录名自动避撞、4 产物逐字节一致、latest 更新、index.jsonl 追加 2 行
+    local r1 = yabt.run {
+        bot       = make_bot(),
+        data_dir  = ticks_dir,
+        runs_dir  = runs_dir,
+        save      = true,
+        execution = { latency_ms = 500, slippage_ticks = 0 },
+        fees      = { IM = { rate = 0 } },
+    }
+    local r2 = yabt.run {
+        bot       = make_bot(),
+        data_dir  = ticks_dir,
+        runs_dir  = runs_dir,
+        save      = true,
+        execution = { latency_ms = 500, slippage_ticks = 0 },
+        fees      = { IM = { rate = 0 } },
+    }
+
+    assert(r1.out_dir and r2.out_dir and r1.out_dir ~= r2.out_dir, "consecutive runs must not overwrite each other")
+    eq(r2.latest_path, runs_dir .. "/latest")
+
+    -- 两目录下 4 份核心产物必须逐字节一致（墙钟时间绝不渗入产物内容）
+    for _, fname in ipairs({ "manifest.json", "orders.csv", "trades.csv", "daily.csv" }) do
+        local a = assert(io.open(r1.out_dir .. "/" .. fname, "rb")):read("*a")
+        local b = assert(io.open(r2.out_dir .. "/" .. fname, "rb")):read("*a")
+        eq(a, b, "auto-saved " .. fname .. " must be byte-identical across runs")
+    end
+
+    -- latest 软链可读且指向最新一次运行的产物
+    local latest_manifest = assert(io.open(runs_dir .. "/latest/manifest.json", "rb")):read("*a")
+    local r2_manifest     = assert(io.open(r2.out_dir .. "/manifest.json", "rb")):read("*a")
+    eq(latest_manifest, r2_manifest, "latest symlink must resolve to latest run")
+
+    -- index.jsonl 记录了两次运行
+    local idx_lines = {}
+    for line in io.lines(runs_dir .. "/index.jsonl") do
+        idx_lines[#idx_lines + 1] = line
+    end
+    eq(#idx_lines, 2, "index.jsonl must append one entry per auto-saved run")
+    assert(idx_lines[1]:find('"bot_id":"auto_bot"', 1, true), "index line missing bot_id")
+    assert(idx_lines[2]:find('"run_id":', 1, true), "index line missing run_id")
+
+    -- 16b. out_dir = false / save = false 禁用落盘
+    local r3 = yabt.run {
+        bot       = make_bot(),
+        data_dir  = ticks_dir,
+        runs_dir  = runs_dir,
+        out_dir   = false,
+        save      = true,
+        execution = { latency_ms = 500, slippage_ticks = 0 },
+        fees      = { IM = { rate = 0 } },
+    }
+    eq(r3.out_dir, nil, "out_dir=false must disable saving")
+    local idx_count_after = 0
+    for _ in io.lines(runs_dir .. "/index.jsonl") do idx_count_after = idx_count_after + 1 end
+    eq(idx_count_after, 2, "out_dir=false must not append to index.jsonl")
 
     helper.rmrf(dir)
 end)

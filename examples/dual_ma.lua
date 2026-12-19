@@ -1,9 +1,11 @@
 --
 -- 单文件示例：单周期双均线回测（用于校验 yabt 回测框架）
 --
+-- 默认数据源与结果保存目录由 ~/.yabt.luajit/config.lua（或内置默认 ~/data/yabt/{ticks,runs}）决定。
+--
 -- 用法：
---   make dual-ma
 --   luajit examples/dual_ma.lua
+--   make dual-ma
 --
 local sibyl = require "sibyl"
 local yabt  = require "yabt"
@@ -38,13 +40,11 @@ end
 -- 2. 装配 Bot（省略 executor 默认使用 sibyl 内置 simple_executor）并运行回测
 local res = yabt.run {
     bot             = sibyl.new_bot { name = "dual_ma", strategy = DualMA },
-    data_dir        = ".cache/ticks",
     from            = "2025-09-12",
     to              = "2025-09-30",
     initial_capital = 1000000,
     execution       = { latency_ms = 500, slippage_ticks = 1 },
     fees            = { IM = { rate = 0.000023 } },
-    out_dir         = ".cache/dual_ma_run",
 }
 
 yabt.print_summary(res)
