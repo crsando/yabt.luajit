@@ -119,6 +119,7 @@ sudo make install  # 安装 yabt 到 /usr/local/share/lua/5.1/yabt（需先在 s
 make sample   # 导出 2025-09 中金所行情到 .cache/ticks
 make demo     # 运行多周期 EMA 示例回测（examples/run_demo.lua）
 make dual-ma  # 运行单文件双均线示例回测（examples/dual_ma.lua，便于核对引擎）
+make web      # 启动本地只读 WebUI（http://127.0.0.1:8765，查看 runs 与 K 线复盘）
 make bench    # 压测（需要先 make sample）
 ```
 
@@ -196,6 +197,7 @@ lua/yabt/
 examples/           可运行的单文件双均线示例（dual_ma.lua）、多周期 EMA 策略与 Bot
 tests/              离线单元测试与端到端回归测试
 tools/              Parquet → .ybt 导出工具、通用 CLI 回测入口（run.lua）与 L1 统计脚本
+webui/              零依赖本地只读 WebUI（净值/回撤、多运行对比、独立账本审计与按合约分段 K 线复盘）
 bench/              回放与 actor 压测脚本
 ```
 

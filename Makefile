@@ -9,15 +9,16 @@ SIBYL_LUA ?= ../sibyl.luajit/lua
 
 export LUA_PATH := lua/?.lua;lua/?/init.lua;$(SIBYL_LUA)/?.lua;$(SIBYL_LUA)/?/init.lua;tests/?.lua;./?.lua;;
 
-.PHONY: test install uninstall sample demo dual-ma bench bench-replay bench-actor clean help
+.PHONY: test install uninstall sample demo dual-ma web bench bench-replay bench-actor clean help
 
 help:
-	@echo "make test      离线测试"
+	@echo "make test      离线测试（Lua 引擎 + WebUI）"
 	@echo "make install   安装纯 Lua 模块到 $(LUA_DIR)/yabt"
 	@echo "make uninstall 卸载 $(LUA_DIR)/yabt"
 	@echo "make sample    导出 $(SAMPLE_MONTH) 到 $(CACHE)"
 	@echo "make demo      运行示例策略回测（ema_trend，IM.main 真实 tick）"
 	@echo "make dual-ma   运行简单双均线策略回测（dual_ma，便于核对引擎）"
+	@echo "make web       启动本地只读 WebUI（http://127.0.0.1:8765）"
 	@echo "make bench     压测（先 make sample）"
 	@echo "make clean     删除 .cache"
 
@@ -33,6 +34,8 @@ test:
 		echo "==> $$f"; \
 		$(LUAJIT) "$$f" || exit 1; \
 	done
+	@echo "==> webui/test_webui.py"
+	python3 -m unittest webui/test_webui.py
 
 sample:
 	tools/export_ticks.py --month $(SAMPLE_MONTH) --out $(CACHE)
@@ -42,6 +45,9 @@ demo:
 
 dual-ma:
 	$(LUAJIT) examples/dual_ma.lua
+
+web:
+	python3 webui/server.py
 
 bench: bench-replay bench-actor
 

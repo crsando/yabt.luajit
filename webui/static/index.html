@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>yabt · 回测结果与审计工作台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand">yabt</span>
+      <span class="brand-sub">回测审计工作台</span>
+      <span id="meta-runs-dir" class="meta-pill num" title="runs_dir"></span>
+    </div>
+    <div class="topbar-right">
+      <button id="btn-compare" class="btn btn-primary hidden" type="button">对比已选 (0)</button>
+      <button id="btn-clear-compare" class="btn btn-ghost hidden" type="button">清空勾选</button>
+      <button id="btn-refresh" class="btn btn-secondary" type="button">刷新列表</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-tools">
+        <input id="run-search" class="input" type="search" placeholder="搜索 bot / 标的 / 日期..." />
+        <select id="run-sort" class="select">
+          <option value="time">最新运行</option>
+          <option value="return_desc">收益率从高到低</option>
+          <option value="return_asc">收益率从低到高</option>
+          <option value="trades_desc">成交笔数最多</option>
+        </select>
+      </div>
+      <div id="runs-count" class="sidebar-count">加载中...</div>
+      <div id="runs-list" class="runs-list"></div>
+    </aside>
+
+    <main class="main">
+      <!-- Empty state -->
+      <section id="empty-state" class="empty-state hidden">
+        <h2>还没有可查看的回测记录</h2>
+        <p>运行 <code>luajit examples/dual_ma.lua</code> 或 <code>make dual-ma</code> 后点击右上角「刷新列表」。</p>
+      </section>
+
+      <!-- Compare view -->
+      <section id="compare-view" class="view hidden">
+        <div class="panel-header">
+          <div>
+            <h2>多运行对比</h2>
+            <p class="muted">归一化净值（基准 = 100）与配置差异自动提取</p>
+          </div>
+          <button id="btn-exit-compare" class="btn btn-secondary" type="button">返回单次详情</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>归一化净值曲线对比</h3>
+            <div id="compare-legend" class="legend-row"></div>
+          </div>
+          <div id="compare-chart" class="chart-box" style="height: 360px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>核心指标对比</h3></div>
+          <div class="table-wrap">
+            <table id="compare-kpi-table" class="data-table"></table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Manifest 配置差异（仅展示不同项）</h3>
+          </div>
+          <div class="table-wrap">
+            <table id="compare-diff-table" class="data-table"></table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Single run view -->
+      <section id="detail-view" class="view hidden">
+        <div class="run-header">
+          <div class="run-header-main">
+            <div class="run-title-row">
+              <h1 id="run-title">—</h1>
+              <span id="run-latest-badge" class="badge badge-accent hidden">LATEST</span>
+              <span id="run-audit-badge" class="badge"></span>
+              <span id="run-roll-badge" class="badge badge-warn hidden"></span>
+            </div>
+            <div id="run-subtitle" class="run-subtitle num"></div>
+          </div>
+          <nav class="tabs" id="detail-tabs">
+            <button class="tab active" data-tab="overview" type="button">概览</button>
+            <button class="tab" data-tab="kline" type="button">K 线复盘</button>
+            <button class="tab" data-tab="trades" type="button">成交审计</button>
+            <button class="tab" data-tab="orders" type="button">委托链路</button>
+            <button class="tab" data-tab="manifest" type="button">复现配置</button>
+          </nav>
+        </div>
+
+        <!-- Tab 1: Overview -->
+        <div id="tab-overview" class="tab-panel">
+          <div id="kpi-grid" class="kpi-grid"></div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>权益曲线与换月事件</h3>
+              <div class="toolbar-inline">
+                <span class="hint-dot dot-equity"></span><span class="hint-text">总权益</span>
+                <span class="hint-dot dot-roll"></span><span class="hint-text">换月日</span>
+              </div>
+            </div>
+            <div id="equity-chart" class="chart-box" style="height: 300px;"></div>
+            <div class="subchart-divider">
+              <span>水下回撤 (%)</span>
+            </div>
+            <div id="drawdown-chart" class="chart-box" style="height: 150px;"></div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><h3>日度盈亏分布</h3></div>
+              <div id="daily-pnl-chart" class="chart-box" style="height: 220px;"></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h3>月度收益统计</h3></div>
+              <div class="table-wrap">
+                <table id="monthly-table" class="data-table"></table>
+              </div>
+            </div>
+          </div>
+
+          <div id="rolls-card" class="card hidden">
+            <div class="card-header">
+              <h3>主连换月记录（真实合约双腿摩擦明细）</h3>
+            </div>
+            <div class="table-wrap">
+              <table id="rolls-table" class="data-table"></table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: K-line Contract-Native Replay -->
+        <div id="tab-kline" class="tab-panel hidden">
+          <div class="card">
+            <div class="card-header kline-controls-wrap">
+              <div>
+                <h3>按具体合约分段 K 线复盘（真实价格，零复权变形）</h3>
+                <p class="muted">复用 <code>sibyl.bars</code> 同口径合成；浅灰蜡烛为暖机/重暖机区间，箭头标记真实成交点。</p>
+              </div>
+              <div class="kline-controls">
+                <label class="ctrl-label">
+                  周期
+                  <select id="kline-period" class="select select-sm">
+                    <option value="1m">1m</option>
+                    <option value="5m">5m</option>
+                    <option value="15m" selected>15m</option>
+                    <option value="30m">30m</option>
+                    <option value="60m">60m</option>
+                  </select>
+                </label>
+                <label class="ctrl-label">
+                  前置暖机日
+                  <select id="kline-warmup" class="select select-sm">
+                    <option value="0">0 天</option>
+                    <option value="2">2 天</option>
+                    <option value="3" selected>3 天</option>
+                    <option value="5">5 天</option>
+                    <option value="10">10 天</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div id="contract-segments" class="segment-bar"></div>
+            <div id="kline-status" class="kline-status hidden"></div>
+            <div id="kline-chart" class="chart-box" style="height: 430px;"></div>
+            <div id="kline-trade-detail" class="kline-trade-detail hidden"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3 id="kline-trades-title">当前合约成交明细（点击行定位到对应 K 线）</h3>
+            </div>
+            <div class="table-wrap">
+              <table id="kline-trades-table" class="data-table"></table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Trades Audit -->
+        <div id="tab-trades" class="tab-panel hidden">
+          <div id="audit-banner" class="audit-banner"></div>
+          <div class="card">
+            <div class="card-header">
+              <h3>逐笔成交与独立账本核对</h3>
+              <div class="filter-bar">
+                <select id="trade-contract-filter" class="select select-sm">
+                  <option value="">全部合约</option>
+                </select>
+                <label class="chk-label">
+                  <input id="trade-roll-only" type="checkbox" /> 仅换月腿
+                </label>
+                <label class="chk-label">
+                  <input id="trade-bad-only" type="checkbox" /> 仅异常延迟
+                </label>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table id="trades-table" class="data-table"></table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Orders -->
+        <div id="tab-orders" class="tab-panel hidden">
+          <div id="order-stats-bar" class="stats-pills"></div>
+          <div class="card">
+            <div class="card-header">
+              <h3>委托全生命周期</h3>
+              <div class="filter-bar">
+                <select id="order-status-filter" class="select select-sm">
+                  <option value="">全部状态</option>
+                  <option value="filled">filled</option>
+                  <option value="canceled">canceled</option>
+                  <option value="rejected">rejected</option>
+                  <option value="failed">failed</option>
+                </select>
+                <label class="chk-label">
+                  <input id="order-non-filled" type="checkbox" /> 仅未全成/异常委托
+                </label>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table id="orders-table" class="data-table"></table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 5: Manifest -->
+        <div id="tab-manifest" class="tab-panel hidden">
+          <div id="manifest-cards" class="grid-2"></div>
+          <div class="card">
+            <div class="card-header"><h3>原始 manifest.json</h3></div>
+            <pre id="manifest-raw" class="code-box num"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
