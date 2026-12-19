@@ -39,7 +39,7 @@ function strat:on_start(ctx)
 end
 
 function strat:on_bar(ctx, inst, period, bar)
-    if not ctx:is_ready() or period ~= self.params.period then return end
+    if period ~= self.params.period then return end
     local p = self.params
     local up = bar.close > self.trend[0]
     if up and self.fast[0] > self.slow[0] then

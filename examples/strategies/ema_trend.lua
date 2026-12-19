@@ -33,7 +33,6 @@ function strat:on_start(ctx)
 end
 
 function strat:on_bar(ctx, inst, period, bar)
-    if not ctx:is_ready() then return end
     if period ~= self.params.period then return end
 
     local p  = self.params

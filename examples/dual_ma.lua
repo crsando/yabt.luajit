@@ -25,7 +25,6 @@ function DualMA:on_start(ctx)
 end
 
 function DualMA:on_bar(ctx, inst)
-    if not ctx:is_ready() then return end
     if self.fast[0] > self.slow[0] then
         ctx:set_target(inst, self.params.qty)
     elseif self.fast[0] < self.slow[0] then
