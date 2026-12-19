@@ -82,12 +82,12 @@ test("latency_ms <= 0 rejected and signal snapshot never fills", function()
     })
 
     local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM2509")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM2509")
+        self:subscribe_bars(self.inst, "1m")
     end
-    function strat:on_bar(ctx, inst)
-        ctx:set_target(inst, 1)
+    function strat:on_bar(inst)
+        self:set_target(inst, 1)
     end
     local mybot = sibyl.new_bot { strategy = strat }
 
@@ -143,16 +143,16 @@ test("manual ledger matches hand-calculated PnL, fees, slippage, and independent
 
     local seq_targets = { 1, 2, -1 }
     local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM2509")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM2509")
+        self:subscribe_bars(self.inst, "1m")
         self.k = 0
     end
-    function strat:on_bar(ctx, inst)
+    function strat:on_bar(inst)
         self.k = self.k + 1
         local tgt = seq_targets[self.k]
         if tgt ~= nil then
-            ctx:set_target(inst, tgt)
+            self:set_target(inst, tgt)
         end
     end
 
@@ -207,17 +207,17 @@ test("limit-down empty book, out-of-session ticks, and book_size cap", function(
     })
 
     local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM2509")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM2509")
+        self:subscribe_bars(self.inst, "1m")
         self.n = 0
     end
-    function strat:on_bar(ctx, inst)
+    function strat:on_bar(inst)
         self.n = self.n + 1
         if self.n == 1 then
-            ctx:set_target(inst, 3)
+            self:set_target(inst, 3)
         elseif self.n == 2 then
-            ctx:set_target(inst, 0)
+            self:set_target(inst, 0)
         end
     end
 
@@ -298,22 +298,20 @@ test("warmup + Bot OI/major roll executes both legs and rehydrates new contract 
     })
 
     local seen_sma_day3 = {}
-    local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM.main")
-        self.b1m  = ctx:bars(self.inst, "1m", { history = 2 })
-        self.sma  = self.b1m:indicator { "sma", period = 2 }
-    end
-    function strat:on_bar(ctx, inst)
-        if ctx:trading_day() == d3 then
+    local strat = sibyl.new_strategy {
+        symbol     = "IM.main",
+        period     = "1m",
+        history    = 2,
+        indicators = { sma = { "sma", period = 2 } },
+        on_roll    = "roll",
+    }
+    function strat:on_bar(inst)
+        if self:trading_day() == d3 then
             seen_sma_day3[#seen_sma_day3 + 1] = self.sma[0]
         end
         if self.sma:is_ready() then
-            ctx:set_target(inst, 1)
+            self:set_target(inst, 1)
         end
-    end
-    function strat:on_roll(ctx, old_c, new_c)
-        return "roll"
     end
 
     local res = yabt.run({
@@ -374,16 +372,17 @@ test("no-lookahead truncation and byte-identical determinism across two runs", f
     helper.write_ybt(dir_trunc .. "/20250902.ybt", d1, { { name = "IM2509", ticks = d1_ticks } })
 
     local function make_bot()
-        local strat = sibyl.new_strategy()
-        function strat:on_start(ctx)
-            self.inst = ctx:subscribe("IM2509")
-            self.b1m  = ctx:bars(self.inst, "1m", { history = 2 })
-            self.fast = self.b1m:indicator { "ema", period = 2 }
-            self.slow = self.b1m:indicator { "ema", period = 3 }
-        end
-        function strat:on_bar(ctx, inst)
-            if self.fast[0] == nil or self.slow[0] == nil then return end
-            ctx:set_target(inst, self.fast[0] > self.slow[0] and 1 or -1)
+        local strat = sibyl.new_strategy {
+            symbol     = "IM2509",
+            period     = "1m",
+            history    = 2,
+            indicators = {
+                fast = { "ema", period = 2 },
+                slow = { "ema", period = 3 },
+            },
+        }
+        function strat:on_bar(inst)
+            self:set_target(inst, self.fast[0] > self.slow[0] and 1 or -1)
         end
         return sibyl.new_bot {
             strategies = { { id = "ema", strategy = strat } },
@@ -481,12 +480,12 @@ test("R1 no first-day lookahead when T-1 candidates are missing", function()
 
     local function make_strat()
         local s = sibyl.new_strategy()
-        function s:on_start(ctx)
-            self.inst = ctx:subscribe("IM.main")
-            ctx:bars(self.inst, "1m")
+        function s:on_start()
+            self.inst = self:subscribe("IM.main")
+            self:subscribe_bars(self.inst, "1m")
         end
-        function s:on_bar(ctx, inst)
-            ctx:set_target(inst, 1)
+        function s:on_bar(inst)
+            self:set_target(inst, 1)
         end
         return s
     end
@@ -571,16 +570,16 @@ test("R2 mark-to-market price stays isolated from fill price across last tick an
 
     local equity_on_fill = nil
     local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM2509")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM2509")
+        self:subscribe_bars(self.inst, "1m")
     end
-    function strat:on_bar(ctx, inst)
-        ctx:set_target(inst, 1)
+    function strat:on_bar(inst)
+        self:set_target(inst, 1)
     end
     local exec = sibyl.new_executor({ template = "simple_executor" })
-    function exec:on_fill(ctx, fill)
-        equity_on_fill = ctx:get_account().equity
+    function exec:on_fill(fill)
+        equity_on_fill = self:get_account().equity
     end
 
     local res = yabt.run({
@@ -606,8 +605,8 @@ test("R2 mark-to-market price stays isolated from fill price across last tick an
     })
     local equity_on_delayed_fill = nil
     local exec2 = sibyl.new_executor({ template = "simple_executor" })
-    function exec2:on_fill(ctx, fill)
-        equity_on_delayed_fill = ctx:get_account().equity
+    function exec2:on_fill(fill)
+        equity_on_delayed_fill = self:get_account().equity
     end
     local res2 = yabt.run({
         bot             = sibyl.new_bot { strategy = strat, executor = exec2 },
@@ -639,16 +638,16 @@ test("R3 cancel arrival beats later tick, handles same-ts race, partial cancel, 
         local dir = helper.mkdtemp("r3")
         helper.write_ybt(dir .. "/20250902.ybt", day, { { name = "IM2509", ticks = ticks } })
         local strat = sibyl.new_strategy()
-        function strat:on_start(ctx)
-            ctx:subscribe("IM2509", { ticks = true })
+        function strat:on_start()
+            self:subscribe("IM2509", { ticks = true })
         end
         local exec = sibyl.new_executor()
-        function exec:on_tick(ctx, contract, tick)
+        function exec:on_tick(contract, tick)
             self.n = (self.n or 0) + 1
             if self.n == 1 then
-                self.oid = ctx:buy(contract, opts.qty or 1, { tif = "GFD", limit = opts.limit or 6000 })
+                self.oid = self:buy(contract, opts.qty or 1, { tif = "GFD", limit = opts.limit or 6000 })
             elseif opts.cancel_on_tick and self.n == opts.cancel_on_tick then
-                ctx:cancel(self.oid)
+                self:cancel(self.oid)
             end
         end
         local res = yabt.run({
@@ -746,40 +745,40 @@ test("R4 callback timestamps stay monotonic and synced across day_begin, roll re
     end
 
     local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM.main")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM.main")
+        self:subscribe_bars(self.inst, "1m")
     end
-    function strat:on_day_begin(ctx, day)
-        rec("strat:day_begin:" .. tostring(day), ctx:now())
+    function strat:on_day_begin(day)
+        rec("strat:day_begin:" .. tostring(day), self:now())
         if day == d1 then
             -- 设置一个晚于末条行情(14:59:59.500)的盘后定时器(15:05:00)
-            ctx:set_timer(T.at(d1, "15:05:00.000"), "after_close", { absolute = true })
+            self:set_timer(T.at(d1, "15:05:00.000"), "after_close", { absolute = true })
         end
     end
-    function strat:on_bar(ctx, inst)
-        rec("strat:bar", ctx:now())
-        if ctx:trading_day() == d1 then
-            ctx:set_target(inst, 1)
+    function strat:on_bar(inst)
+        rec("strat:bar", self:now())
+        if self:trading_day() == d1 then
+            self:set_target(inst, 1)
         end
     end
-    function strat:on_timer(ctx, tag)
-        rec("strat:timer:" .. tag, ctx:now())
+    function strat:on_timer(tag)
+        rec("strat:timer:" .. tag, self:now())
     end
-    function strat:on_roll(ctx, old_c, new_c)
-        rec("strat:roll", ctx:now())
+    function strat:on_roll(old_c, new_c)
+        rec("strat:roll", self:now())
         return "roll"
     end
-    function strat:on_day_end(ctx, day)
-        rec("strat:day_end:" .. tostring(day), ctx:now())
+    function strat:on_day_end(day)
+        rec("strat:day_end:" .. tostring(day), self:now())
     end
 
     local exec = sibyl.new_executor({ template = "simple_executor" })
-    function exec:on_order(ctx, order)
-        rec("exec:order:" .. order.status, ctx:now())
+    function exec:on_order(order)
+        rec("exec:order:" .. order.status, self:now())
     end
-    function exec:on_fill(ctx, fill)
-        rec("exec:fill", ctx:now())
+    function exec:on_fill(fill)
+        rec("exec:fill", self:now())
     end
 
     local res = yabt.run({
@@ -838,12 +837,12 @@ test("R7 missing or empty fee rule raises error while explicit zero-fee succeeds
 
     local function make_strat()
         local s = sibyl.new_strategy()
-        function s:on_start(ctx)
-            self.inst = ctx:subscribe("IM2509")
-            ctx:bars(self.inst, "1m")
+        function s:on_start()
+            self.inst = self:subscribe("IM2509")
+            self:subscribe_bars(self.inst, "1m")
         end
-        function s:on_bar(ctx, inst)
-            ctx:set_target(inst, 1)
+        function s:on_bar(inst)
+            self:set_target(inst, 1)
         end
         return s
     end
@@ -907,17 +906,17 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
             } },
         })
         local strat = sibyl.new_strategy()
-        function strat:on_start(ctx)
-            self.inst = ctx:subscribe("IM2509")
-            ctx:bars(self.inst, "1m")
+        function strat:on_start()
+            self.inst = self:subscribe("IM2509")
+            self:subscribe_bars(self.inst, "1m")
             self.n = 0
         end
-        function strat:on_bar(ctx, inst)
+        function strat:on_bar(inst)
             self.n = self.n + 1
             if self.n == 1 then
-                ctx:set_target(inst, 1)
+                self:set_target(inst, 1)
             elseif self.n == 2 then
-                ctx:set_target(inst, 0)
+                self:set_target(inst, 0)
             end
         end
         local res = yabt.run({
@@ -952,20 +951,20 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
             } },
         })
         local strat = sibyl.new_strategy()
-        function strat:on_start(ctx)
-            self.inst = ctx:subscribe("IM2509", { ticks = true })
-            ctx:bars(self.inst, "1m")
+        function strat:on_start()
+            self.inst = self:subscribe("IM2509", { ticks = true })
+            self:subscribe_bars(self.inst, "1m")
             self.armed = false
         end
-        function strat:on_bar(ctx, inst)
+        function strat:on_bar(inst)
             if not self.armed then
                 self.armed = true
-                ctx:set_target(inst, 1)
+                self:set_target(inst, 1)
             end
         end
-        function strat:on_tick(ctx, inst, tick)
+        function strat:on_tick(inst, tick)
             if self.armed and tick.ts_us >= T.at(day, "09:31:02.000") then
-                ctx:set_target(inst, 0)
+                self:set_target(inst, 0)
             end
         end
         local res = yabt.run({
@@ -1010,18 +1009,15 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
                 make_tick(d2, "09:30:08.000", 6004, { bid = 6003.8, ask = 6004.2, ask_vol = 5, volume = 20, oi = 250000 }),
             } },
         })
-        local strat = sibyl.new_strategy()
-        function strat:on_start(ctx)
-            self.inst = ctx:subscribe("IM.main")
-            ctx:bars(self.inst, "1m")
-        end
-        function strat:on_bar(ctx, inst)
-            if ctx:trading_day() == d1 then
-                ctx:set_target(inst, 2)
+        local strat = sibyl.new_strategy {
+            symbol  = "IM.main",
+            period  = "1m",
+            on_roll = "roll",
+        }
+        function strat:on_bar(inst)
+            if self:trading_day() == d1 then
+                self:set_target(inst, 2)
             end
-        end
-        function strat:on_roll(ctx, old_c, new_c)
-            return "roll"
         end
         local res = yabt.run({
             strategy          = strat,
@@ -1067,13 +1063,13 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
             } },
         })
         local strat = sibyl.new_strategy()
-        function strat:on_start(ctx)
-            self.inst = ctx:subscribe("IM2509")
-            ctx:bars(self.inst, "1m")
+        function strat:on_start()
+            self.inst = self:subscribe("IM2509")
+            self:subscribe_bars(self.inst, "1m")
         end
-        function strat:on_bar(ctx, inst)
-            if ctx:trading_day() == d1 then
-                ctx:set_target(inst, 1)
+        function strat:on_bar(inst)
+            if self:trading_day() == d1 then
+                self:set_target(inst, 1)
             end
         end
         local res = yabt.run({
@@ -1151,21 +1147,21 @@ test("R8 roll rehydrates before on_roll and isolates sibling instruments in same
     local trailing_stop = nil
 
     local strat = sibyl.new_strategy()
-    function strat:on_start(ctx)
-        self.im     = ctx:subscribe("IM.main")
-        self.if_c   = ctx:subscribe("IF2509")
-        self.im_b1m = ctx:bars(self.im, "1m", { history = 4 })
-        self.if_b1m = ctx:bars(self.if_c, "1m", { history = 4 })
+    function strat:on_start()
+        self.im     = self:subscribe("IM.main")
+        self.if_c   = self:subscribe("IF2509")
+        self.im_b1m = self:subscribe_bars(self.im, "1m", { history = 4 })
+        self.if_b1m = self:subscribe_bars(self.if_c, "1m", { history = 4 })
         self.im_sma = self.im_b1m:indicator { "sma", period = 2 }
         self.if_sma = self.if_b1m:indicator { "sma", period = 2 }
     end
-    function strat:on_bar(ctx, inst)
-        if inst == self.im and ctx:trading_day() == d1 then
+    function strat:on_bar(inst)
+        if inst == self.im and self:trading_day() == d1 then
             trailing_stop = 6180
-            ctx:set_target(inst, 1)
+            self:set_target(inst, 1)
         end
     end
-    function strat:on_roll(ctx, old_c, new_c)
+    function strat:on_roll(old_c, new_c)
         sma_in_on_roll    = self.im_sma[0]
         if_len_in_on_roll = self.if_b1m:len()
         if_sma_in_on_roll = self.if_sma[0]
@@ -1209,12 +1205,12 @@ test("format_summary renders equity, PnL, and trades table", function()
     })
 
     local strat = sibyl.new_strategy { name = "sum_s" }
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM2509")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM2509")
+        self:subscribe_bars(self.inst, "1m")
     end
-    function strat:on_bar(ctx, inst)
-        ctx:set_target(inst, 1)
+    function strat:on_bar(inst)
+        self:set_target(inst, 1)
     end
 
     local res = yabt.run {
@@ -1268,9 +1264,9 @@ test("config.load merges user config, falls back to defaults, and validates erro
     -- 缺省 data_dir 走全局配置且无数据时给出明确路径提示
     yabt.config.set_override({ data_dir = dir .. "/empty_ticks", save = false })
     local strat = sibyl.new_strategy { name = "cfg_s" }
-    function strat:on_start(ctx)
-        self.inst = ctx:subscribe("IM2509")
-        ctx:bars(self.inst, "1m")
+    function strat:on_start()
+        self.inst = self:subscribe("IM2509")
+        self:subscribe_bars(self.inst, "1m")
     end
     raises(function()
         yabt.run {
@@ -1301,12 +1297,12 @@ test("default runs_dir auto-save writes deterministic artifacts, latest symlink,
 
     local function make_bot()
         local strat = sibyl.new_strategy { name = "auto_s" }
-        function strat:on_start(ctx)
-            self.inst = ctx:subscribe("IM2509")
-            ctx:bars(self.inst, "1m")
+        function strat:on_start()
+            self.inst = self:subscribe("IM2509")
+            self:subscribe_bars(self.inst, "1m")
         end
-        function strat:on_bar(ctx, inst)
-            ctx:set_target(inst, 1)
+        function strat:on_bar(inst)
+            self:set_target(inst, 1)
         end
         return sibyl.new_bot { name = "auto_bot", strategy = strat }
     end

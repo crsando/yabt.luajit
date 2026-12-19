@@ -10,30 +10,24 @@
 local sibyl = require "sibyl"
 local yabt  = require "yabt"
 
--- 1. 策略：单周期快慢均线（只通过 ctx:set_target 输出理论目标仓位）
+-- 1. 策略：静态声明式单周期快慢均线（只通过 self:set_target 输出理论目标仓位）
 local DualMA = sibyl.new_strategy {
-    name     = "dual_ma",
-    defaults = { symbol = "IM.main", period = "15m", ma = "sma", fast = 5, slow = 20, qty = 1 },
+    name       = "dual_ma",
+    symbol     = "IM.main",
+    period     = "15m",
+    indicators = {
+        fast = { "sma", period = 5 },
+        slow = { "sma", period = 20 },
+    },
+    on_roll    = "roll",
 }
 
-function DualMA:on_start(ctx)
-    local p = self.params
-    self.inst = ctx:subscribe(p.symbol)
-    self.bars = ctx:bars(self.inst, p.period, { history = 2 })
-    self.fast = self.bars:indicator { p.ma, period = p.fast, history = 2 }
-    self.slow = self.bars:indicator { p.ma, period = p.slow, history = 2 }
-end
-
-function DualMA:on_bar(ctx, inst)
+function DualMA:on_bar(inst)
     if self.fast[0] > self.slow[0] then
-        ctx:set_target(inst, self.params.qty)
+        self:set_target(inst, 1)
     elseif self.fast[0] < self.slow[0] then
-        ctx:set_target(inst, -self.params.qty)
+        self:set_target(inst, -1)
     end
-end
-
-function DualMA:on_roll()
-    return "roll"
 end
 
 -- 2. 装配 Bot（省略 executor 默认使用 sibyl 内置 simple_executor）并运行回测（自动归档到 runs_dir）

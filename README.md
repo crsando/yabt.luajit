@@ -10,7 +10,7 @@
 
 | 层 | 所在仓库 | 职责 |
 |---|---|---|
-| **Strategy** | `sibyl.luajit` | 订阅逻辑标的（如 `IM.main`）或具体合约，读取 K 线和指标，只通过 `ctx:set_target()` 输出理论目标仓位 |
+| **Strategy** | `sibyl.luajit` | 订阅逻辑标的（如 `IM.main`）或具体合约，读取 K 线和指标，只通过 `self:set_target()` 输出理论目标仓位 |
 | **Executor** | `sibyl.luajit` | 负责选约换月（`select_contract`）、多策略加权汇总、封板/撤单退避追单与换月双腿敞口控制（内置 `simple_executor`） |
 | **Bot** | `sibyl.luajit` | 装配 `Strategy[1..N]` + `Executor[1]`，维护 K 线、指标、订单/持仓镜像，通过 `drain_actions()` 输出纯数据动作 |
 | **yabt** | `yabt.luajit` | 回测宿主：mmap 读取 `.ybt`、多日多合约时间片归并、虚拟时钟、模拟撮合、账本记账与可复现产物落盘 |
@@ -20,40 +20,35 @@
 下面与 [examples/strategies/ema_trend.lua](examples/strategies/ema_trend.lua) 和 [examples/bots/im_demo_bot.lua](examples/bots/im_demo_bot.lua) 一致，可直接运行：
 
 ```lua
--- 1) 信号层 Strategy（只表达理论目标仓位，不关心订单细节）
+-- 1) 信号层 Strategy（只表达理论目标仓位，不关心订单细节；单周期静态策略也可用纯声明式，见 examples/dual_ma.lua）
 local sibyl = require "sibyl"
 
 local strat = sibyl.new_strategy({
     name     = "ema_trend",
     defaults = { symbol = "IM.main", period = "15m", trend_tf = "60m", fast = 10, slow = 30, trend_n = 15, qty = 1 },
+    on_roll  = "roll", -- 主力换月时自动移仓到新合约（默认 "close" 平旧不开新）
 })
 
-function strat:on_start(ctx)
+function strat:on_start()
     local p = self.params
-    self.inst  = ctx:subscribe(p.symbol)
-    self.b_sig = ctx:bars(self.inst, p.period,   { history = 2 })
-    self.b_tf  = ctx:bars(self.inst, p.trend_tf, { history = 1 })
+    self.inst  = self:subscribe(p.symbol)
+    self.b_sig = self:subscribe_bars(self.inst, p.period,   { history = 2 })
+    self.b_tf  = self:subscribe_bars(self.inst, p.trend_tf, { history = 1, on_bar = false })
     self.fast  = self.b_sig:indicator { "ema", period = p.fast, history = 2 }
     self.slow  = self.b_sig:indicator { "ema", period = p.slow, history = 2 }
     self.trend = self.b_tf:indicator  { "ema", period = p.trend_n }
 end
 
-function strat:on_bar(ctx, inst, period, bar)
-    if period ~= self.params.period then return end
+function strat:on_bar(inst, period, bar)
     local p = self.params
     local up = bar.close > self.trend[0]
     if up and self.fast[0] > self.slow[0] then
-        ctx:set_target(inst, p.qty)
+        self:set_target(inst, p.qty)
     elseif (not up) and self.fast[0] < self.slow[0] then
-        ctx:set_target(inst, -p.qty)
+        self:set_target(inst, -p.qty)
     else
-        ctx:set_target(inst, 0)
+        self:set_target(inst, 0)
     end
-end
-
--- 主力换月时返回 "roll" 移仓到新合约（默认 "close" 平旧不开新）
-function strat:on_roll(ctx, old_contract, new_contract)
-    return "roll"
 end
 ```
 

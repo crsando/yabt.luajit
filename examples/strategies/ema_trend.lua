@@ -19,35 +19,30 @@ local strat = sibyl.new_strategy({
         trend_n  = 15,
         qty      = 1,
     },
+    on_roll  = "roll",
 })
 
-function strat:on_start(ctx)
+function strat:on_start()
     local p = self.params
-    self.inst  = ctx:subscribe(p.symbol)
-    self.b_sig = ctx:bars(self.inst, p.period,   { history = 2 })
-    self.b_tf  = ctx:bars(self.inst, p.trend_tf, { history = 1 })
+    self.inst  = self:subscribe(p.symbol)
+    self.b_sig = self:subscribe_bars(self.inst, p.period,   { history = 2 })
+    self.b_tf  = self:subscribe_bars(self.inst, p.trend_tf, { history = 1, on_bar = false })
 
     self.fast  = self.b_sig:indicator { "ema", period = p.fast, history = 2 }
     self.slow  = self.b_sig:indicator { "ema", period = p.slow, history = 2 }
     self.trend = self.b_tf:indicator  { "ema", period = p.trend_n }
 end
 
-function strat:on_bar(ctx, inst, period, bar)
-    if period ~= self.params.period then return end
-
+function strat:on_bar(inst, period, bar)
     local p  = self.params
     local up = bar.close > self.trend[0]
     if up and self.fast[0] > self.slow[0] then
-        ctx:set_target(inst, p.qty)
+        self:set_target(inst, p.qty)
     elseif (not up) and self.fast[0] < self.slow[0] then
-        ctx:set_target(inst, -p.qty)
+        self:set_target(inst, -p.qty)
     else
-        ctx:set_target(inst, 0)
+        self:set_target(inst, 0)
     end
-end
-
-function strat:on_roll(ctx, old_contract, new_contract)
-    return "roll"
 end
 
 return strat
