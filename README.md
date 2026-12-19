@@ -20,13 +20,12 @@
 下面与 [examples/strategies/ema_trend.lua](examples/strategies/ema_trend.lua) 和 [examples/bots/im_demo_bot.lua](examples/bots/im_demo_bot.lua) 一致，可直接运行：
 
 ```lua
--- 1) 信号层 Strategy（与品种解耦，只表达理论目标仓位；单周期静态策略也可用纯声明式，见 examples/dual_ma.lua）
+-- 1) 信号层 Strategy（与品种及换月执行解耦，只表达理论目标仓位；单周期静态策略也可用纯声明式，见 examples/dual_ma.lua）
 local sibyl = require "sibyl"
 
 local strat = sibyl.new_strategy({
     name     = "ema_trend",
     defaults = { period = "15m", trend_tf = "60m", fast = 10, slow = 30, trend_n = 15, qty = 1 },
-    on_roll  = "roll", -- 主力换月时自动移仓到新合约（默认 "close" 平旧不开新）
 })
 
 function strat:on_start()

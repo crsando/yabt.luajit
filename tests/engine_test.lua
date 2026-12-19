@@ -286,14 +286,17 @@ test("warmup + Bot OI/major roll executes both legs and rehydrates new contract 
             make_tick(d2, "09:31:30.000", 6006, { volume = 20, oi = 140000 }),
         } },
     })
-    -- Day 3 (2025-09-16, 换月日): Bot 按上日 OI 自动选出 IM2512，同时加载 IM2509 与 IM2512 真实盘口
+    -- Day 3 (2025-09-16, 换月日): Bot 按上日 OI 自动选出 IM2512，同时加载 IM2509 与 IM2512 真实盘口；
+    --   盘中未平旧仓不提前强换，尾盘最后 15 分钟（14:45:00）由 simple_executor 自动下换月单（先平旧再开新）
     helper.write_ybt(dir .. "/20250916.ybt", d3, {
         { name = "IM2509", ticks = {
-            make_tick(d3, "09:30:00.500", 6210, { bid = 6209.8, ask = 6210.2, volume = 10, oi = 110000 }),
+            make_tick(d3, "09:30:00.500", 6205, { bid = 6204.8, ask = 6205.2, volume = 10, oi = 110000 }),
+            make_tick(d3, "14:45:00.500", 6210, { bid = 6209.8, ask = 6210.2, volume = 20, oi = 110000 }),
         } },
         { name = "IM2512", ticks = {
             make_tick(d3, "09:30:00.500", 6008, { bid = 6007.8, ask = 6008.2, volume = 10, oi = 150000 }),
             make_tick(d3, "09:31:00.000", 6010, { bid = 6009.8, ask = 6010.2, volume = 20, oi = 150000 }),
+            make_tick(d3, "14:45:01.000", 6010, { bid = 6009.8, ask = 6010.2, volume = 30, oi = 150000 }),
         } },
     })
 
@@ -302,7 +305,6 @@ test("warmup + Bot OI/major roll executes both legs and rehydrates new contract 
         period     = "1m",
         history    = 2,
         indicators = { sma = { "sma", period = 2 } },
-        on_roll    = "roll",
     }
     function strat:on_bar(inst)
         if self:trading_day() == d3 then
@@ -325,16 +327,17 @@ test("warmup + Bot OI/major roll executes both legs and rehydrates new contract 
         fees           = { IM = { rate = 0 } },
     })
 
-    -- Day2 买 IM2509 @ 6200.2；Day3 Bot 自动按 OI 选 IM2512，roll_close_first 默认先平 IM2509 @ 6209.8，确认成交后再开 IM2512 @ 6010.2
+    -- Day2 买 IM2509 @ 6200.2；Day3 盘中不提前换月，14:45:00 触发尾盘换月单：先平 IM2509 @ 6209.8，成交确认后再开 IM2512 @ 6010.2
     eq(res.summary.warmup_days_act, 1)
     eq(res.summary.trading_days, 2)
     eq(#res.trades, 3)
     eq(res.trades[1].contract, "IM2509"); eq(res.trades[1].side, "buy");  near(res.trades[1].price, 6200.2)
     eq(res.trades[2].contract, "IM2509"); eq(res.trades[2].side, "sell"); near(res.trades[2].price, 6209.8)
+    eq(res.trades[2].signal_ts, T.at(d3, "14:45:00.000"), "roll close triggers 15 min before close")
     eq(res.trades[3].contract, "IM2512"); eq(res.trades[3].side, "buy");  near(res.trades[3].price, 6010.2)
     eq(res.trades[3].signal_ts, res.trades[2].ts_fill, "new leg opens after old leg fill confirms")
     -- 关键断言：重暖机后 Day3 首根 IM2512(6008) 与前日 IM2512(6006) 的 SMA(2) == 6007，次根 == 6009，彻底无 IM2509(6200) 贴水污染！
-    eq(#seen_sma_day3, 2)
+    assert(#seen_sma_day3 >= 2)
     near(seen_sma_day3[1], 6007.0, 1e-6, "rehydrated first Day3 SMA uses IM2512 own history without basis jump")
     near(seen_sma_day3[2], 6009.0, 1e-6, "second Day3 SMA")
 
@@ -467,11 +470,13 @@ test("R1 no first-day lookahead when T-1 candidates are missing", function()
                 make_tick(d2, "09:30:30.000", 6210, { volume = 10, oi = 100 }),
                 make_tick(d2, "09:31:00.000", 6215, { volume = 20, oi = 100 }),
                 make_tick(d2, "09:31:00.500", 6215, { volume = 25, oi = 100 }),
+                make_tick(d2, "14:45:00.500", 6215, { volume = 30, oi = 100 }),
             } },
             { name = "IM2512", ticks = {
                 make_tick(d2, "09:30:30.000", 6010, { volume = 10, oi = 300 }),
                 make_tick(d2, "09:31:00.000", 6015, { volume = 20, oi = 300 }),
                 make_tick(d2, "09:31:00.500", 6015, { volume = 25, oi = 300 }),
+                make_tick(d2, "14:45:01.000", 6015, { volume = 30, oi = 300 }),
             } },
         })
         return dir
@@ -766,7 +771,6 @@ test("R4 callback timestamps stay monotonic and synced across day_begin, roll re
     end
     function strat:on_roll(old_c, new_c)
         rec("strat:roll", self:now())
-        return "roll"
     end
     function strat:on_day_end(day)
         rec("strat:day_end:" .. tostring(day), self:now())
@@ -978,7 +982,7 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
         helper.rmrf(dir)
     end
 
-    -- 12c. 换月双腿：旧腿持多 2 手且封跌停平不掉，新腿严控敞口不开仓；旧腿解封分批平仓后新腿按已平手数逐步开仓
+    -- 12c. 换月双腿（尾盘 15 分钟换月单）：旧腿持多 2 手且封跌停平不掉，新腿严控敞口不开仓；旧腿解封分批平仓后新腿按已平手数逐步开仓
     do
         local d1, d2 = 20250915, 20250916
         local dir = helper.mkdtemp("r5c")
@@ -994,23 +998,22 @@ test("R5 target chasing handles limit-lock backoff, target reset cancellation, a
         })
         helper.write_ybt(dir .. "/20250916.ybt", d2, {
             { name = "IM2509", ticks = {
-                -- 09:30:00.500 旧腿封跌停（bid=0），平旧单被撤，新腿不得在旧腿未平时先开仓
-                make_tick(d2, "09:30:00.500", 5600, { bid = 0, ask = 5600, bid_vol = 0, volume = 10, oi = 90000 }),
-                -- 09:30:05.000 旧腿解封但买一只有 1 手 -> 09:30:05.500 探测重试发单，09:30:06.000 成交平旧 1 手
-                make_tick(d2, "09:30:05.000", 5610, { bid = 5609.8, ask = 5610.2, bid_vol = 1, volume = 15, oi = 90000 }),
-                make_tick(d2, "09:30:06.000", 5610, { bid = 5609.8, ask = 5610.2, bid_vol = 1, volume = 20, oi = 90000 }),
-                -- 09:30:07.500 剩余 1 手旧腿重试发单并成交
-                make_tick(d2, "09:30:07.500", 5612, { bid = 5611.8, ask = 5612.2, bid_vol = 5, volume = 25, oi = 90000 }),
+                -- 14:45:00.000 触发尾盘换月单；14:45:00.500 旧腿封跌停（bid=0），平旧单被撤，新腿不得在旧腿未平时先开仓
+                make_tick(d2, "14:45:00.500", 5600, { bid = 0, ask = 5600, bid_vol = 0, volume = 10, oi = 90000 }),
+                -- 14:45:05.000 旧腿解封但买一只有 1 手 -> 14:45:05.500 探测重试发单，14:45:06.000 成交平旧 1 手
+                make_tick(d2, "14:45:05.000", 5610, { bid = 5609.8, ask = 5610.2, bid_vol = 1, volume = 15, oi = 90000 }),
+                make_tick(d2, "14:45:06.000", 5610, { bid = 5609.8, ask = 5610.2, bid_vol = 1, volume = 20, oi = 90000 }),
+                -- 14:45:07.500 剩余 1 手旧腿重试发单并成交
+                make_tick(d2, "14:45:07.500", 5612, { bid = 5611.8, ask = 5612.2, bid_vol = 5, volume = 25, oi = 90000 }),
             } },
             { name = "IM2512", ticks = {
-                make_tick(d2, "09:30:00.500", 6000, { bid = 5999.8, ask = 6000.2, ask_vol = 5, volume = 10, oi = 250000 }),
-                make_tick(d2, "09:30:06.500", 6002, { bid = 6001.8, ask = 6002.2, ask_vol = 5, volume = 15, oi = 250000 }),
-                make_tick(d2, "09:30:08.000", 6004, { bid = 6003.8, ask = 6004.2, ask_vol = 5, volume = 20, oi = 250000 }),
+                make_tick(d2, "14:45:00.500", 6000, { bid = 5999.8, ask = 6000.2, ask_vol = 5, volume = 10, oi = 250000 }),
+                make_tick(d2, "14:45:06.500", 6002, { bid = 6001.8, ask = 6002.2, ask_vol = 5, volume = 15, oi = 250000 }),
+                make_tick(d2, "14:45:08.000", 6004, { bid = 6003.8, ask = 6004.2, ask_vol = 5, volume = 20, oi = 250000 }),
             } },
         })
         local strat = sibyl.new_strategy {
-            period  = "1m",
-            on_roll = "roll",
+            period = "1m",
         }
         function strat:on_bar(inst)
             if self:trading_day() == d1 then
@@ -1166,7 +1169,6 @@ test("R8 roll rehydrates before on_roll and isolates sibling instruments in same
         if_sma_in_on_roll = self.if_sma[0]
         -- 策略可直接基于新合约重暖机后的指标迁移自定义移动止损
         trailing_stop = sma_in_on_roll - 20
-        return "roll"
     end
 
     local res = yabt.run({

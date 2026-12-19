@@ -4,7 +4,7 @@
 -- 逻辑：
 --   - 60m EMA(trend_n) 作为大周期方向过滤；
 --   - 15m 快慢 EMA(fast, slow) 作为顺势入场/反手信号；
---   - 主力换月时显式返回 "roll" 自动移仓到新主力。
+--   - 策略与具体品种及换月执行完全解耦（symbol 与换月均由 Bot / Executor 负责）。
 --
 local sibyl = require "sibyl"
 
@@ -18,7 +18,6 @@ local strat = sibyl.new_strategy({
         trend_n  = 15,
         qty      = 1,
     },
-    on_roll  = "roll",
 })
 
 function strat:on_start()

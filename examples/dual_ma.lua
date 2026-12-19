@@ -10,7 +10,7 @@
 local sibyl = require "sibyl"
 local yabt  = require "yabt"
 
--- 1. 策略：与品种解耦的静态声明式单周期双均线（只通过 self:set_target 输出理论目标仓位）
+-- 1. 策略：与品种及换月解耦的静态声明式单周期双均线（只通过 self:set_target 输出理论目标仓位）
 local DualMA = sibyl.new_strategy {
     name       = "dual_ma",
     period     = "15m",
@@ -18,7 +18,6 @@ local DualMA = sibyl.new_strategy {
         fast = { "sma", period = 5 },
         slow = { "sma", period = 20 },
     },
-    on_roll    = "roll",
 }
 
 function DualMA:on_bar(inst)
