@@ -32,7 +32,7 @@ demo:
 
 dual-ma:
 	@test -d $(HOME)/data/yabt/ticks/CFFEX/2025 || test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
-	$(LUAJIT) examples/run_dual_ma.lua
+	$(LUAJIT) examples/dual_ma.lua
 
 bench: bench-replay bench-actor
 
