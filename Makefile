@@ -7,12 +7,13 @@ SIBYL_LUA ?= ../sibyl.luajit/lua
 
 export LUA_PATH := lua/?.lua;lua/?/init.lua;$(SIBYL_LUA)/?.lua;$(SIBYL_LUA)/?/init.lua;tests/?.lua;./?.lua;;
 
-.PHONY: test sample demo bench bench-replay bench-actor clean help
+.PHONY: test sample demo dual-ma bench bench-replay bench-actor clean help
 
 help:
 	@echo "make test      离线测试"
 	@echo "make sample    导出 $(SAMPLE_MONTH) 到 $(CACHE)"
-	@echo "make demo      运行示例策略回测（IM.main 真实 tick）"
+	@echo "make demo      运行示例策略回测（ema_trend，IM.main 真实 tick）"
+	@echo "make dual-ma   运行简单双均线策略回测（dual_ma，便于核对引擎）"
 	@echo "make bench     压测（先 make sample）"
 	@echo "make clean     删除 .cache"
 
@@ -28,6 +29,10 @@ sample:
 demo:
 	@test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
 	$(LUAJIT) examples/run_demo.lua
+
+dual-ma:
+	@test -d $(HOME)/data/yabt/ticks/CFFEX/2025 || test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
+	$(LUAJIT) examples/run_dual_ma.lua
 
 bench: bench-replay bench-actor
 

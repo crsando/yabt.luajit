@@ -100,7 +100,8 @@ local res = yabt.run({
 ```bash
 make test     # 离线测试（不依赖 ~/data）
 make sample   # 导出 2025-09 中金所行情到 .cache/ticks
-make demo     # 运行 IM.main 示例策略回测（examples/run_demo.lua）
+make demo     # 运行多周期 EMA 示例回测（examples/run_demo.lua）
+make dual-ma  # 运行单周期双均线示例回测（examples/run_dual_ma.lua，便于核对引擎）
 make bench    # 压测（需要先 make sample）
 ```
 
