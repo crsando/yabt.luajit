@@ -89,29 +89,38 @@ local res = yabt.run({
     fees = {                         -- 必须显式配置，缺失品种直接报错；零费率写 { rate = 0 }
         IM = { rate = 0.000023 },
     },
-    out_dir = ".cache/demo_run",     -- 可选；不传则纯内存运行
+    out_dir = ".cache/demo_run",     -- 可选；支持 ~/ 展开，不传则纯内存运行
 })
+
+yabt.print_summary(res)              -- 打印摘要与成交表（opts: { max_trades = 20, title = ... }）
 ```
 
 ## 快速开始
 
-依赖：LuaJIT 2.1、同级目录的 [sibyl.luajit](../sibyl.luajit)；导出真实行情需要 [uv](https://docs.astral.sh/uv/) 和 `~/data/kline`。
+依赖：LuaJIT 2.1、同级目录的 [sibyl.luajit](../sibyl.luajit)；导出真实行情需要 [uv](https://docs.astral.sh/uv/) 和 `~/data/kline`；使用通用 CLI [tools/run.lua](tools/run.lua) 需要 Lua 模块 `argparse`。
 
 ```bash
 make test     # 离线测试（不依赖 ~/data）
-make install  # 安装 yabt 到 /usr/local/share/lua/5.1/yabt（需先在 sibyl.luajit 执行 make install）
+sudo make install  # 安装 yabt 到 /usr/local/share/lua/5.1/yabt（需先在 sibyl.luajit 执行 sudo make install）
 make sample   # 导出 2025-09 中金所行情到 .cache/ticks
 make demo     # 运行多周期 EMA 示例回测（examples/run_demo.lua）
 make dual-ma  # 运行单文件双均线示例回测（examples/dual_ma.lua，便于核对引擎）
 make bench    # 压测（需要先 make sample）
 ```
 
-如需命令行灵活切换 Bot/策略、日期、数据目录（支持 `~/` 展开）和参数，使用通用入口 `tools/run.lua`：
+安装 `sibyl` 与 `yabt` 后，任意示例脚本都可直接执行，无需配置 `LUA_PATH`：
+
+```bash
+luajit examples/dual_ma.lua
+luajit examples/run_demo.lua
+```
+
+如需命令行灵活切换 Bot/策略、日期、数据目录（`data_dir` 与 `out_dir` 均支持 `~/` 自动展开）和参数，使用通用入口 [tools/run.lua](tools/run.lua)（`luajit tools/run.lua --help` 查看全部参数）：
 
 ```bash
 # 跑 Bot 蓝图（2025 全年示例）
 luajit tools/run.lua --bot examples.bots.im_demo_bot \
-    --data ~/data/yabt/ticks/CFFEX --from 2025-01-02 --to 2025-12-31 \
+    --data '~/data/yabt/ticks/CFFEX' --from 2025-01-02 --to 2025-12-31 \
     --fee IM=0.000023 --out .cache/demo_2025
 
 # 跑单策略并覆写参数（零滑点零费率对照核对）
@@ -119,6 +128,19 @@ luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
     --param symbol=IM2509 --param fast=5 --param slow=20 \
     --data .cache/ticks --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0
 ```
+
+## 返回值与落盘产物
+
+`yabt.run(cfg)` 返回内存结果表 `res`（可直接传给 `yabt.print_summary(res, opts)` 或 `yabt.format_summary(res, opts)`）：
+
+| 字段 | 说明 |
+|---|---|
+| `res.summary` | 汇总指标：`from_day`、`to_day`、`trading_days`、`warmup_days_req/act`、`skipped_days`、`ticks_processed`、`initial_capital`、`final_equity`、`net_pnl`、`realized_pnl`、`unrealized_pnl`、`valuation_status`、`total_fees`、`total_orders`、`total_trades` |
+| `res.orders` | 全量委托记录数组（`id`、`contract`、`side`、`qty`、`filled_qty`、`leaves_qty`、`status`、`reason`、`signal_ts`、`arrive_ts`、`fill_ts`、`avg_price`） |
+| `res.trades` | 全量成交记录数组（`trading_day`、`trade_id`、`order_id`、`contract`、`side`、`qty`、`price`、`fee`、`realized_pnl`、`signal_ts`、`arrive_ts`、`ts_fill`、`book_bid`、`book_ask`） |
+| `res.daily` | 日频账户快照数组（`trading_day`、`equity`、`daily_pnl`、`realized_pnl`、`unrealized_pnl`、`day_fees`、`total_fees`、`day_trades`、`open_contracts`、`valuation_status`） |
+| `res.meta` | 本次运行元数据（策略/执行器生效参数、滑点延迟、费率、加载文件清单） |
+| `res.elapsed_s` / `res.out_dir` | 仅内存：运行耗时（秒，不写入 `manifest.json`）与展开后的落盘目录路径 |
 
 传入 `out_dir` 后，产物目录包含 4 个确定性文件（同输入连跑两次逐字节一致）：
 

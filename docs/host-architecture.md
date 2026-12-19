@@ -15,12 +15,12 @@
         ▼  bot:start / get_plan / begin_warmup / on_slice / on_roll / drain_actions
 yabt.luajit（纯回测宿主，零领域逻辑重复）
   ├── tickfile.lua    mmap 零拷贝读 .ybt（直接复用 sibyl_tick_t 64B）
-  ├── feed.lua        多日多合约 k 路归并 + 暖机窗口切片 + O(1) 合约收盘 OI/成交量候选提取
+  ├── feed.lua        多日多合约 k 路归并（支持 ~/ 路径展开）+ 暖机切片 + O(1) 收盘 OI/成交量候选提取
   ├── clock.lua       虚拟时钟 + 确定性最小堆（K线兜底收线 / 定时器 / 延迟回报）
   ├── sim/broker.lua  阶段一模拟撮合（对手价 + 滑点 + latency_ms > 0，CTP 回报顺序）
   ├── portfolio.lua   简化账本（持仓、均价成本、已实现/浮盈、手续费、日频快照）
-  ├── engine.lua      严格按 7 步时间片顺序驱动 sibyl Bot
-  └── runner.lua      yabt.run(cfg) 统一入口 + 产物落盘（manifest/orders/trades/daily）
+  ├── engine.lua      严格按 5 步时间片顺序驱动 sibyl Bot
+  └── runner.lua      yabt.run(cfg) 统一入口、yabt.print_summary(res) 与产物落盘（manifest/orders/trades/daily）
 ```
 
 ---
@@ -80,4 +80,4 @@ yabt.luajit（纯回测宿主，零领域逻辑重复）
 
 - **撮合**：主动吃单（IOC/FAK/GFD 吃单），`latency_ms > 0`（默认 `500`）、`slippage_ticks`（默认 `1`，按 `sibyl.instruments` 查当日 `tick_size`）、`book_size`（默认 `false`，可选 `true`）；GFD 未成单日终自动撤单。
 - **账本**：净持仓、加权均价成本、已实现盈亏、按日终最后有效价（`last > 0`）盯市的浮动盈亏、按品种配置的单边费率（`rate` 按成交额或 `per_lot` 按手）；保证金冻结与官方/VWAP 结算价留到 M3。
-- **产物**：`out_dir` 可选（不传时纯内存运行，适合单测和扫参）；传入时输出 `manifest.json`、`orders.csv`、`trades.csv`、`daily.csv`。
+- **产物与入口**：`data_dir` 与 `out_dir` 均支持 `~/` 自动展开；`out_dir` 可选（不传时纯内存运行，适合单测和扫参），传入时输出 `manifest.json`、`orders.csv`、`trades.csv`、`daily.csv`；内置 `yabt.print_summary(res)` / `yabt.format_summary(res)` 输出摘要与成交表，命令行灵活调度统一走 `tools/run.lua`（`argparse`）。
