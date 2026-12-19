@@ -1,4 +1,6 @@
 LUAJIT ?= luajit
+PREFIX ?= /usr/local
+LUA_DIR := $(DESTDIR)$(PREFIX)/share/lua/5.1
 SAMPLE_MONTH ?= 202509
 CACHE ?= .cache/ticks
 SAMPLE_DAY ?= 20250902
@@ -7,15 +9,24 @@ SIBYL_LUA ?= ../sibyl.luajit/lua
 
 export LUA_PATH := lua/?.lua;lua/?/init.lua;$(SIBYL_LUA)/?.lua;$(SIBYL_LUA)/?/init.lua;tests/?.lua;./?.lua;;
 
-.PHONY: test sample demo dual-ma bench bench-replay bench-actor clean help
+.PHONY: test install uninstall sample demo dual-ma bench bench-replay bench-actor clean help
 
 help:
 	@echo "make test      离线测试"
+	@echo "make install   安装纯 Lua 模块到 $(LUA_DIR)/yabt"
+	@echo "make uninstall 卸载 $(LUA_DIR)/yabt"
 	@echo "make sample    导出 $(SAMPLE_MONTH) 到 $(CACHE)"
 	@echo "make demo      运行示例策略回测（ema_trend，IM.main 真实 tick）"
 	@echo "make dual-ma   运行简单双均线策略回测（dual_ma，便于核对引擎）"
 	@echo "make bench     压测（先 make sample）"
 	@echo "make clean     删除 .cache"
+
+install:
+	mkdir -p $(LUA_DIR)/yabt
+	cp -R lua/yabt/. $(LUA_DIR)/yabt/
+
+uninstall:
+	rm -rf $(LUA_DIR)/yabt
 
 test:
 	@for f in tests/*_test.lua; do \
@@ -31,7 +42,7 @@ demo:
 	$(LUAJIT) examples/run_demo.lua
 
 dual-ma:
-	@test -d $(HOME)/data/yabt/ticks/CFFEX/2025 || test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
+	@test -d $(CACHE)/CFFEX/2025 || $(MAKE) sample
 	$(LUAJIT) examples/dual_ma.lua
 
 bench: bench-replay bench-actor
