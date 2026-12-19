@@ -17,8 +17,8 @@ M0 基础 ─ M1 数据 ─ M2 最小闭环 ─ M3 中金所规则和账户 ─ 
 
 ## M1 数据层 & 领域层对接 ✅（领域层已独立至 `sibyl.luajit`）
 
-- 标的规则、K 线合成、指标、Strategy/Bot 底座与时间工具已独立至 [sibyl.luajit](../../sibyl.luajit)（`sibyl.instruments` / `sibyl.bars` / `sibyl.indicators` / `sibyl.bots` / `sibyl.time`），架构衔接与取舍见 [docs/host-architecture.md](host-architecture.md)
-- `dominant.lua` + `tools/build_dominant.py`：主力映射表单一事实来源（历史/实盘共享，仅用上日已知 OI）
+- 标的规则、K 线合成、指标、Strategy/Executor/Bot 底座与时间工具已独立至 [sibyl.luajit](../../sibyl.luajit)（`sibyl.instruments` / `sibyl.bars` / `sibyl.indicators` / `sibyl.bot` / `sibyl.time`），架构衔接与取舍见 [docs/host-architecture.md](host-architecture.md)
+- 主力映射取消外部 `dominant.csv` / `dominant.lua`，改由 `feed.extract_day_candidates` 从上日 `.ybt` 连续竞价快照 O(1) 提取候选，交由 `Executor:select_contract` 按 `sibyl.instruments.roll` 决策（零未来函数）
 - `feed.lua`：多日、多合约归并，按时间片输出；暖机窗口自动回溯；合约按需过滤（活跃合约 ∪ 持仓/在途合约）
 - （按需）全量导出 4 年 `.ybt` 与校验
 
@@ -41,12 +41,12 @@ M0 基础 ─ M1 数据 ─ M2 最小闭环 ─ M3 中金所规则和账户 ─ 
 
 ## M3 中金所规则和账户 ⬅ 下一阶段（可先做 M4 轻量交叉核对）
 
-- `IM.main` 主力映射和换月（从 M4 提前：swing 会隔夜，跨月回测离不开）
-- 持仓批次、保证金冻结、资金校验拒单
-- 逐日结算：结算价估算（最后一小时 VWAP）、盯市
-- 涨跌停、封板、最后交易日、国债到期日 11:30 收盘
-- CTP 语义回报：柜台拒单、交易所拒单、撤单竞争
-- 补日表（**要用户确认来源**，[Q2](design.md#11-待定事项)）
+- [x] `IM.main` 主力映射和换月（已在 M2 提前落地，含换月双腿撮合与新合约历史重暖机）
+- [ ] 持仓批次、保证金冻结、资金校验拒单
+- [ ] 逐日结算：结算价估算（最后一小时 VWAP）、盯市
+- [ ] 涨跌停、封板、最后交易日、国债到期日 11:30 收盘
+- [ ] CTP 语义回报：柜台拒单、交易所拒单、撤单竞争
+- [ ] 补日表（**要用户确认来源**，[Q2](design.md#11-待定事项)）
 
 **完成标准**
 

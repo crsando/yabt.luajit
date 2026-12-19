@@ -1,6 +1,6 @@
 # yabt 设计
 
-> 状态：方案稿（2026-11-05）。除 `tickfile` 和压测外，本文描述的模块都**还没有实现**。
+> 状态：早期方案稿（2026-11-05，历史设计参考）。M2 最小闭环已落地，领域层已独立至 [sibyl.luajit](../../sibyl.luajit)，当前架构、目录结构与宿主接口以 [host-architecture.md](host-architecture.md) 和 [README.md](../README.md) 为准。
 > 依据：[压测](benchmarks.md)、[数据实测](data.md)、[成熟引擎调研](research-engines.md)、
 > kline 的[回测系统研究设计](../../kline/docs/04-混合交易框架回测系统研究设计.md)。
 

@@ -1,6 +1,6 @@
 --
 -- 运行示例回测：IM.main 真实中金所 tick 数据
--- 无需任何外部 dominant.csv，换月完全由 simple_bot:select_contract 按 sibyl.instruments.roll（OI + major）决定。
+-- 无需任何外部 dominant.csv，换月完全由 simple_executor:select_contract 按 sibyl.instruments.roll（OI + major）决定。
 --
 -- 用法：
 --   make demo                                              # 默认跑 2025-09（优先读 ~/data/yabt/ticks）

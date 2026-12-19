@@ -1,6 +1,6 @@
 # yabt 回测宿主架构与设计取舍（接入 `sibyl.luajit`）
 
-> **状态**：v0.1 实施稿（2026-12-16）。
+> **状态**：v0.2（M2 最小闭环已落地并验收，2026-12-17）。
 > **关联文档**：[docs/design.md](design.md)、[docs/plan.md](plan.md)、[docs/execution-model.md](execution-model.md)、[sibyl/docs/design.md](../../sibyl.luajit/docs/design.md)、[sibyl/docs/time.md](../../sibyl.luajit/docs/time.md)、[sibyl/docs/data-format.md](../../sibyl.luajit/docs/data-format.md)。
 
 ---
@@ -34,7 +34,7 @@ yabt.luajit（纯回测宿主，零领域逻辑重复）
 - **交易日（Trading Day）**：内部统一为 `YYYYMMDD` 整数（Lua `number` / FFI `int32_t`，如 `20250701`）。
   - **为什么不用字符串**：避免 `"2025-07-01"` 与 CTP `"20250701"` 混用导致静默不等，且 4 字节 FFI 结构体无需字符串分配；
   - **为什么不用 `int64_t` 时间戳**：LuaJIT 的 `int64_t`（`cdata`）按对象地址而非数值哈希，不能直接做 Lua table key（如 `dominant[day]` 会返回 `nil`），且交易日是日历标签而非物理瞬间（夜盘交易日早于自然日零点），并存在 UTC vs UTC+8 的 8 小时歧义；
-  - **边界体验**：配置入口（`from`/`to`、`dominant.csv`）通过 `sibyl.time.parse_day` 同时兼容 `20250701`、`"20250701"`、`"2025-07-01"`；落盘给人和 Python/pandas 看的 `daily.csv` / `manifest.json` 格式化为 `"2025-07-01"`。
+  - **边界体验**：配置入口（`from`/`to`）通过 `sibyl.time.parse_day` 同时兼容 `20250701`、`"20250701"`、`"2025-07-01"`；落盘给人和 Python/pandas 看的 `daily.csv` / `manifest.json` 格式化为 `"2025-07-01"`。
 - **物理时刻 / 时长**：内部统一为 UTC epoch 微秒 `int64_t`（`ts_us`），固定按北京时间（`UTC+8`）纯整数换算，禁用 `os.date`，100% 跨平台确定性。
 
 ### 2.2 主连合约 `IM.main`：品种默认换月规则 + Bot 决策 + 宿主双腿加载
