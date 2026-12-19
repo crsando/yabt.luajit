@@ -9,6 +9,7 @@
 local bit    = require "bit"
 local sibyl  = require "sibyl"
 local time   = sibyl.time
+local feed   = require "yabt.feed"
 local engine = require "yabt.engine"
 
 local bxor  = bit.bxor
@@ -340,15 +341,80 @@ local function write_daily(out_dir, daily)
     write_file(out_dir .. "/daily.csv", table.concat(rows, "\n"))
 end
 
+function M.format_summary(res, opts)
+    opts = opts or {}
+    local s     = assert(res and res.summary, "yabt.format_summary: missing res.summary")
+    local meta  = res.meta or {}
+    local title = opts.title or meta.bot_id or "yabt"
+    local max_t = opts.max_trades
+    if max_t == nil then max_t = 20 end
+
+    local lines = {}
+    lines[#lines + 1] = string.format("%s | %s .. %s (%d trading days, warmup %d/%d days)",
+        title, time.format_day(s.from_day), time.format_day(s.to_day),
+        s.trading_days, s.warmup_days_act, s.warmup_days_req)
+
+    if res.elapsed_s and res.elapsed_s > 0 then
+        lines[#lines + 1] = string.format("Ticks / Speed   : %d (%.3fs, %.2f M ticks/s)",
+            s.ticks_processed, res.elapsed_s, s.ticks_processed / res.elapsed_s / 1e6)
+    else
+        lines[#lines + 1] = string.format("Ticks processed : %d", s.ticks_processed)
+    end
+
+    local pct = s.initial_capital > 0 and (s.net_pnl / s.initial_capital * 100) or 0
+    lines[#lines + 1] = string.format("Equity          : %.2f -> %.2f (net %+.2f / %+.2f%% | val=%s)",
+        s.initial_capital, s.final_equity, s.net_pnl, pct, tostring(s.valuation_status or "ok"))
+    lines[#lines + 1] = string.format("PnL / Fees      : real %+.2f | unreal %+.2f | fees %.2f",
+        s.realized_pnl, s.unrealized_pnl, s.total_fees)
+    lines[#lines + 1] = string.format("Orders / Trades : %d / %d", s.total_orders, s.total_trades)
+
+    if s.skipped_days and #s.skipped_days > 0 then
+        local parts = {}
+        for i = 1, #s.skipped_days do
+            local sk = s.skipped_days[i]
+            parts[i] = string.format("%s(%s)", time.format_day(sk.day), sk.reason)
+        end
+        lines[#lines + 1] = "Skipped days    : " .. table.concat(parts, ", ")
+    end
+    if res.out_dir then
+        lines[#lines + 1] = "Artifacts       : " .. res.out_dir .. "/{manifest.json,orders.csv,trades.csv,daily.csv}"
+    end
+
+    local trades = res.trades or {}
+    if max_t > 0 and #trades > 0 then
+        local show = math.min(#trades, max_t)
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = string.format("Trades (showing first %d of %d):", show, #trades)
+        lines[#lines + 1] = string.format("  %-5s %-8s %-4s %3s %10s %10s %9s %10s  %-23s  %-23s",
+            "ID", "Contract", "Side", "Qty", "Price", "OppQuote", "Fee", "RealPnL", "SignalTime(BJ)", "FillTime(BJ)")
+        for i = 1, show do
+            local tr  = trades[i]
+            local opp = (tr.side == "buy") and tr.book_ask or tr.book_bid
+            lines[#lines + 1] = string.format("  %-5s %-8s %-4s %3d %10.2f %10.2f %9.2f %+10.2f  %-23s  %-23s",
+                tr.trade_id, tr.contract, tr.side, tr.qty, tr.price, opp or 0, tr.fee, tr.realized_pnl,
+                fmt_ts(tr.signal_ts), fmt_ts(tr.ts_fill))
+        end
+    end
+
+    return table.concat(lines, "\n")
+end
+
+function M.print_summary(res, opts)
+    print(M.format_summary(res, opts))
+end
+
 function M.run(cfg)
+    local t0  = os.clock()
     local res = engine.run(cfg)
+    res.elapsed_s = os.clock() - t0
     if cfg.out_dir then
-        ensure_dir(cfg.out_dir)
-        write_manifest(cfg.out_dir, cfg, res)
-        write_orders(cfg.out_dir, res.orders)
-        write_trades(cfg.out_dir, res.trades)
-        write_daily(cfg.out_dir, res.daily)
-        res.out_dir = cfg.out_dir
+        local out_dir = feed.expand_path(cfg.out_dir)
+        ensure_dir(out_dir)
+        write_manifest(out_dir, cfg, res)
+        write_orders(out_dir, res.orders)
+        write_trades(out_dir, res.trades)
+        write_daily(out_dir, res.daily)
+        res.out_dir = out_dir
     end
     return res
 end

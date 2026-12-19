@@ -99,16 +99,25 @@ local res = yabt.run({
 
 ```bash
 make test     # 离线测试（不依赖 ~/data）
+make install  # 安装 yabt 到 /usr/local/share/lua/5.1/yabt（需先在 sibyl.luajit 执行 make install）
 make sample   # 导出 2025-09 中金所行情到 .cache/ticks
 make demo     # 运行多周期 EMA 示例回测（examples/run_demo.lua）
 make dual-ma  # 运行单文件双均线示例回测（examples/dual_ma.lua，便于核对引擎）
 make bench    # 压测（需要先 make sample）
 ```
 
-跑全年示例（需先用 `tools/export_ticks.py --year 2025` 导出全年 `.ybt`）：
+如需命令行灵活切换 Bot/策略、日期、数据目录（支持 `~/` 展开）和参数，使用通用入口 `tools/run.lua`：
 
 ```bash
-luajit examples/run_demo.lua 2025-01-02 2025-12-31 .cache/demo_2025
+# 跑 Bot 蓝图（2025 全年示例）
+luajit tools/run.lua --bot examples.bots.im_demo_bot \
+    --data ~/data/yabt/ticks/CFFEX --from 2025-01-02 --to 2025-12-31 \
+    --fee IM=0.000023 --out .cache/demo_2025
+
+# 跑单策略并覆写参数（零滑点零费率对照核对）
+luajit tools/run.lua --strategy examples/strategies/ema_trend.lua \
+    --param symbol=IM2509 --param fast=5 --param slow=20 \
+    --data .cache/ticks --from 2025-09-02 --to 2025-09-12 --slippage 0 --fee IM=0
 ```
 
 传入 `out_dir` 后，产物目录包含 4 个确定性文件（同输入连跑两次逐字节一致）：
@@ -140,10 +149,10 @@ lua/yabt/
   sim/broker.lua    阶段一模拟撮合（延迟、对手价+滑点、盘口量开关、封板、撤单竞争）
   portfolio.lua     简化账本（净持仓、独立市场盯市价、显式费率校验、已实现/浮盈、日频快照）
   engine.lua        单 VM 事件循环驱动 sibyl Bot（支持换月双腿加载与新合约重暖机）
-  runner.lua        yabt.run(cfg) 顶层入口与确定性产物落盘
-examples/           可运行的 EMA 策略、Bot 与回测脚本
+  runner.lua        yabt.run(cfg) 顶层入口、yabt.print_summary(res) 与确定性产物落盘
+examples/           可运行的单文件双均线示例（dual_ma.lua）、多周期 EMA 策略与 Bot
 tests/              离线单元测试与端到端回归测试
-tools/              Parquet → .ybt 导出工具与 L1 统计脚本
+tools/              Parquet → .ybt 导出工具、通用 CLI 回测入口（run.lua）与 L1 统计脚本
 bench/              回放与 actor 压测脚本
 ```
 

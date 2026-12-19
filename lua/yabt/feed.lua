@@ -14,6 +14,22 @@ local tickfile    = require "yabt.tickfile"
 
 local M = {}
 
+local function expand_path(path)
+    if type(path) ~= "string" then return path end
+    if path == "~" then
+        return os.getenv("HOME") or path
+    end
+    if path:sub(1, 2) == "~/" then
+        local home = os.getenv("HOME")
+        if home and home ~= "" then
+            return home .. path:sub(2)
+        end
+    end
+    return path
+end
+
+M.expand_path = expand_path
+
 local function extract_day_from_path(path)
     local base = path:match("([^/]+)$") or path
     local d = base:match("^(%d%d%d%d%d%d%d%d)%.ybt$")
@@ -29,17 +45,19 @@ function M.scan_dir(data_dir)
         for i = 1, #data_dir do
             local item = data_dir[i]
             if type(item) == "string" then
-                local d = extract_day_from_path(item)
+                local p = expand_path(item)
+                local d = extract_day_from_path(p)
                 if not d then
                     error("yabt.feed: cannot parse trading_day from path: " .. item, 2)
                 end
-                out[#out + 1] = { day = d, path = item }
+                out[#out + 1] = { day = d, path = p }
             elseif type(item) == "table" and item.path then
-                local d = item.day and time.parse_day(item.day) or extract_day_from_path(item.path)
+                local p = expand_path(item.path)
+                local d = item.day and time.parse_day(item.day) or extract_day_from_path(p)
                 if not d then
                     error("yabt.feed: missing trading_day for path: " .. tostring(item.path), 2)
                 end
-                out[#out + 1] = { day = d, path = item.path }
+                out[#out + 1] = { day = d, path = p }
             else
                 error("yabt.feed: invalid day entry at index " .. i, 2)
             end
@@ -51,7 +69,8 @@ function M.scan_dir(data_dir)
     if type(data_dir) ~= "string" or data_dir == "" then
         error("yabt.feed: data_dir must be a non-empty path string or file list", 2)
     end
-    local escaped = data_dir:gsub('"', '\\"')
+    local resolved = expand_path(data_dir)
+    local escaped = resolved:gsub('"', '\\"')
     local pipe, err = io.popen('find "' .. escaped .. '" -type f -name "*.ybt" 2>/dev/null')
     if not pipe then
         error("yabt.feed: failed to scan " .. data_dir .. ": " .. tostring(err), 2)

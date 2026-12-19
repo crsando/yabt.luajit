@@ -1193,4 +1193,42 @@ test("R8 roll rehydrates before on_roll and isolates sibling instruments in same
     helper.rmrf(dir)
 end)
 
+-- 14. yabt.format_summary 摘要与成交表格式化
+test("format_summary renders equity, PnL, and trades table", function()
+    local day = 20250902
+    local dir = helper.mkdtemp("summary")
+    helper.write_ybt(dir .. "/20250902.ybt", day, {
+        { name = "IM2509", ticks = {
+            make_tick(day, "09:30:30.000", 6200, { volume = 10 }),
+            make_tick(day, "09:31:00.000", 6205, { volume = 20 }),
+            make_tick(day, "09:31:00.500", 6205, { bid = 6204.8, ask = 6205.2, volume = 25 }),
+        } },
+    })
+
+    local strat = sibyl.new_strategy { name = "sum_s" }
+    function strat:on_start(ctx)
+        self.inst = ctx:subscribe("IM2509")
+        ctx:bars(self.inst, "1m")
+    end
+    function strat:on_bar(ctx, inst)
+        ctx:set_target(inst, 1)
+    end
+
+    local res = yabt.run {
+        bot       = sibyl.new_bot { name = "sum_bot", strategy = strat },
+        data_dir  = dir,
+        execution = { latency_ms = 500, slippage_ticks = 0 },
+        fees      = { IM = { rate = 0 } },
+    }
+    local text = yabt.format_summary(res)
+    assert(text:find("sum_bot | 2025-09-02 .. 2025-09-02", 1, true), "header missing")
+    assert(text:find("Orders / Trades : 1 / 1", 1, true), "counts missing")
+    assert(text:find("T-1", 1, true) and text:find("6205.20", 1, true), "trade row missing")
+
+    local brief = yabt.format_summary(res, { max_trades = 0 })
+    assert(not brief:find("Trades (showing", 1, true), "max_trades=0 must hide trade table")
+
+    helper.rmrf(dir)
+end)
+
 print(string.format("engine_test: %d passed", passed))

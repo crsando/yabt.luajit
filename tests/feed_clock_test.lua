@@ -151,4 +151,14 @@ test("R8 extract_day_candidates ignores post-close OI adjustment ticks and non-c
     helper.rmrf(dir)
 end)
 
+test("feed.expand_path expands leading ~ and ~/", function()
+    local home = os.getenv("HOME")
+    if home and home ~= "" then
+        eq(feed.expand_path("~"), home)
+        eq(feed.expand_path("~/data/yabt"), home .. "/data/yabt")
+    end
+    eq(feed.expand_path(".cache/ticks"), ".cache/ticks")
+    eq(feed.expand_path("/tmp/a~b"), "/tmp/a~b")
+end)
+
 print(string.format("feed_clock_test: %d passed", passed))

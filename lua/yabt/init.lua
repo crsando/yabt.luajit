@@ -15,13 +15,15 @@ local engine    = require "yabt.engine"
 local runner    = require "yabt.runner"
 
 return {
-    VERSION   = "0.1.0",
-    run       = runner.run,
-    tickfile  = tickfile,
-    feed      = feed,
-    clock     = clock,
-    broker    = broker,
-    portfolio = portfolio,
-    engine    = engine,
-    runner    = runner,
+    VERSION        = "0.1.0",
+    run            = runner.run,
+    format_summary = runner.format_summary,
+    print_summary  = runner.print_summary,
+    tickfile       = tickfile,
+    feed           = feed,
+    clock          = clock,
+    broker         = broker,
+    portfolio      = portfolio,
+    engine         = engine,
+    runner         = runner,
 }
