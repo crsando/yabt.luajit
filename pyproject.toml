@@ -1,0 +1,9 @@
+[project]
+name = "yabt-tools"
+version = "0.1.0"
+description = "Python tooling and read-only WebUI for yabt.luajit"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv]
+package = false

@@ -388,7 +388,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="yabt.luajit read-only WebUI for inspecting backtest runs")
     p.add_argument("--runs-dir", help="Runs directory (default: ~/.yabt.luajit/config.lua or ~/data/yabt/runs)")
     p.add_argument("--data-dir", help="Tick .ybt directory for K-line replay (default: ~/.yabt.luajit/config.lua or ~/data/yabt/ticks)")
-    p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    p.add_argument("--host", default="0.0.0.0", help="Bind host (default: 0.0.0.0, LAN accessible)")
     p.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     return p
 
@@ -402,9 +402,9 @@ def main() -> None:
     store = RunsStore(runs_dir=runs_dir, data_dir=data_dir)
     server = YabtWebServer((args.host, args.port), store=store)
 
-    print(f"yabt WebUI listening at http://{args.host}:{args.port}")
-    print(f"  runs_dir : {store.runs_dir}")
-    print(f"  data_dir : {store.data_dir} ({'OK' if store.data_dir and store.data_dir.is_dir() else 'missing'})")
+    print(f"yabt WebUI listening at http://{args.host}:{args.port} (local: http://127.0.0.1:{args.port})", flush=True)
+    print(f"  runs_dir : {store.runs_dir}", flush=True)
+    print(f"  data_dir : {store.data_dir} ({'OK' if store.data_dir and store.data_dir.is_dir() else 'missing'})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -4,13 +4,15 @@
 
 ## 启动
 
+使用 `uv` 管理和运行 Python（见根目录 [pyproject.toml](../pyproject.toml)）：
+
 ```bash
 make web
-# 或自定义目录与端口：
-python3 webui/server.py --runs-dir ~/data/yabt/runs --data-dir ~/data/yabt/ticks --port 8765
+# 或自定义目录、监听地址与端口：
+uv run python -m webui.server --runs-dir ~/data/yabt/runs --data-dir ~/data/yabt/ticks --host 0.0.0.0 --port 8765
 ```
 
-默认仅监听 `127.0.0.1:8765`，自动读取 `~/.yabt.luajit/config.lua` 中的 `runs_dir` 和 `data_dir`（不存在时默认 `~/data/yabt/runs` 与 `~/data/yabt/ticks`）。
+默认监听 `0.0.0.0:8765`（允许局域网访问；如需仅限本机请加 `--host 127.0.0.1`），自动读取 `~/.yabt.luajit/config.lua` 中的 `runs_dir` 和 `data_dir`（不存在时默认 `~/data/yabt/runs` 与 `~/data/yabt/ticks`）。
 
 ## 主要功能
 

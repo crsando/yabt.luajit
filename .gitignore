@@ -2,5 +2,6 @@
 .cache/
 runs/
 __pycache__/
+.venv/
 *.tmp-*
 .DS_Store

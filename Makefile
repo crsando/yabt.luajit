@@ -1,4 +1,5 @@
 LUAJIT ?= luajit
+UV ?= uv
 PREFIX ?= /usr/local
 LUA_DIR := $(DESTDIR)$(PREFIX)/share/lua/5.1
 SAMPLE_MONTH ?= 202509
@@ -18,7 +19,7 @@ help:
 	@echo "make sample    导出 $(SAMPLE_MONTH) 到 $(CACHE)"
 	@echo "make demo      运行示例策略回测（ema_trend，IM.main 真实 tick）"
 	@echo "make dual-ma   运行简单双均线策略回测（dual_ma，便于核对引擎）"
-	@echo "make web       启动本地只读 WebUI（http://127.0.0.1:8765）"
+	@echo "make web       启动只读 WebUI（http://0.0.0.0:8765，允许局域网访问）"
 	@echo "make bench     压测（先 make sample）"
 	@echo "make clean     删除 .cache"
 
@@ -35,7 +36,7 @@ test:
 		$(LUAJIT) "$$f" || exit 1; \
 	done
 	@echo "==> webui/test_webui.py"
-	python3 -m unittest webui/test_webui.py
+	$(UV) run python -m unittest webui/test_webui.py
 
 sample:
 	tools/export_ticks.py --month $(SAMPLE_MONTH) --out $(CACHE)
@@ -47,7 +48,7 @@ dual-ma:
 	$(LUAJIT) examples/dual_ma.lua
 
 web:
-	python3 webui/server.py
+	$(UV) run python -m webui.server
 
 bench: bench-replay bench-actor
 

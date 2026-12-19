@@ -119,7 +119,7 @@ sudo make install  # 安装 yabt 到 /usr/local/share/lua/5.1/yabt（需先在 s
 make sample   # 导出 2025-09 中金所行情到 .cache/ticks
 make demo     # 运行多周期 EMA 示例回测（examples/run_demo.lua）
 make dual-ma  # 运行单文件双均线示例回测（examples/dual_ma.lua，便于核对引擎）
-make web      # 启动本地只读 WebUI（http://127.0.0.1:8765，查看 runs 与 K 线复盘）
+make web      # 通过 uv 启动只读 WebUI（http://0.0.0.0:8765，允许局域网查看 runs 与 K 线复盘）
 make bench    # 压测（需要先 make sample）
 ```
 
